@@ -20,6 +20,7 @@
 // own ModuleGroup/LauncherGroup use).
 
 const std = @import("std");
+const fmtz = @import("fmtz");
 
 // ---------------------------------------------------------------------
 // libc externs (self-contained, same block shape as config_main.zig)
@@ -72,12 +73,12 @@ fn resolveBase() []const u8 {
 
 fn initPaths() void {
     const home = resolveBase();
-    _ = std.fmt.bufPrintZ(&state_json_path, "{s}{s}", .{ home, JSON_REL }) catch {};
-    _ = std.fmt.bufPrintZ(&managed_lua_path, "{s}{s}", .{ home, LUA_REL }) catch {};
-    _ = std.fmt.bufPrintZ(&main_config_path, "{s}{s}", .{ home, MAIN_CONFIG_REL }) catch {};
+    _ = fmtz.bufPrintZ(&state_json_path, "{s}{s}", .{ home, JSON_REL }) catch {};
+    _ = fmtz.bufPrintZ(&managed_lua_path, "{s}{s}", .{ home, LUA_REL }) catch {};
+    _ = fmtz.bufPrintZ(&main_config_path, "{s}{s}", .{ home, MAIN_CONFIG_REL }) catch {};
 
     var config_dir: [MAX_PATH]u8 = undefined;
-    const dir = std.fmt.bufPrintZ(&config_dir, "{s}/.config/simpbar", .{home}) catch return;
+    const dir = fmtz.bufPrintZ(&config_dir, "{s}/.config/simpbar", .{home}) catch return;
     _ = mkdir(dir.ptr, 0o755);
 }
 
@@ -122,7 +123,7 @@ fn writeFileAtomic(path: [:0]const u8, data: []const u8) bool {
     if (path.len == 0) return false;
     const dir = path[0 .. std.mem.lastIndexOfScalar(u8, path, '/') orelse return false];
     var tmp_buf: [MAX_PATH]u8 = undefined;
-    const tmp = std.fmt.bufPrintZ(&tmp_buf, "{s}/.simpbar-tmp-{d}", .{ dir, std.c.getpid() }) catch return false;
+    const tmp = fmtz.bufPrintZ(&tmp_buf, "{s}/.simpbar-tmp-{d}", .{ dir, std.c.getpid() }) catch return false;
     if (!writeFileAll(tmp, data)) {
         _ = unlink(tmp);
         return false;
@@ -301,8 +302,10 @@ pub const CurveType = enum { bezier, spring };
 pub const Curve = struct {
     name: Text = .{},
     ctype: CurveType = .bezier,
-    x1: f64 = 0.0, y1: f64 = 0.0,
-    x2: f64 = 1.0, y2: f64 = 1.0,
+    x1: f64 = 0.0,
+    y1: f64 = 0.0,
+    x2: f64 = 1.0,
+    y2: f64 = 1.0,
     mass: f64 = 1.0,
     stiffness: f64 = 60.0,
     dampening: f64 = 20.0,
@@ -588,112 +591,183 @@ fn buildStateJson() ![]u8 {
     errdefer list.deinit(gpa);
 
     try list.appendSlice(gpa, "{\"general\":{");
-    try list.appendSlice(gpa, "\"gaps_in\":"); try appendInt(&list, state.general.gaps_in);
-    try list.appendSlice(gpa, ",\"gaps_out\":"); try appendInt(&list, state.general.gaps_out);
-    try list.appendSlice(gpa, ",\"border_size\":"); try appendInt(&list, state.general.border_size);
-    try list.appendSlice(gpa, ",\"rounding\":"); try appendInt(&list, state.general.rounding);
-    try list.appendSlice(gpa, ",\"rounding_power\":"); try appendFloat(&list, state.general.rounding_power);
-    try list.appendSlice(gpa, ",\"active_opacity\":"); try appendFloat(&list, state.general.active_opacity);
-    try list.appendSlice(gpa, ",\"inactive_opacity\":"); try appendFloat(&list, state.general.inactive_opacity);
-    try list.appendSlice(gpa, ",\"allow_tearing\":"); try appendBool(&list, state.general.allow_tearing);
-    try list.appendSlice(gpa, ",\"layout\":"); try appendJsonString(&list, @tagName(state.general.layout));
-    try list.appendSlice(gpa, ",\"blur_enabled\":"); try appendBool(&list, state.general.blur_enabled);
-    try list.appendSlice(gpa, ",\"blur_size\":"); try appendInt(&list, state.general.blur_size);
-    try list.appendSlice(gpa, ",\"blur_passes\":"); try appendInt(&list, state.general.blur_passes);
-    try list.appendSlice(gpa, ",\"blur_vibrancy\":"); try appendFloat(&list, state.general.blur_vibrancy);
-    try list.appendSlice(gpa, ",\"shadow_enabled\":"); try appendBool(&list, state.general.shadow_enabled);
-    try list.appendSlice(gpa, ",\"shadow_range\":"); try appendInt(&list, state.general.shadow_range);
-    try list.appendSlice(gpa, ",\"shadow_render_power\":"); try appendInt(&list, state.general.shadow_render_power);
-    try list.appendSlice(gpa, ",\"shadow_color\":"); try appendText(&list, state.general.shadow_color);
-    try list.appendSlice(gpa, ",\"active_border\":"); try appendText(&list, state.general.active_border);
-    try list.appendSlice(gpa, ",\"inactive_border\":"); try appendText(&list, state.general.inactive_border);
+    try list.appendSlice(gpa, "\"gaps_in\":");
+    try appendInt(&list, state.general.gaps_in);
+    try list.appendSlice(gpa, ",\"gaps_out\":");
+    try appendInt(&list, state.general.gaps_out);
+    try list.appendSlice(gpa, ",\"border_size\":");
+    try appendInt(&list, state.general.border_size);
+    try list.appendSlice(gpa, ",\"rounding\":");
+    try appendInt(&list, state.general.rounding);
+    try list.appendSlice(gpa, ",\"rounding_power\":");
+    try appendFloat(&list, state.general.rounding_power);
+    try list.appendSlice(gpa, ",\"active_opacity\":");
+    try appendFloat(&list, state.general.active_opacity);
+    try list.appendSlice(gpa, ",\"inactive_opacity\":");
+    try appendFloat(&list, state.general.inactive_opacity);
+    try list.appendSlice(gpa, ",\"allow_tearing\":");
+    try appendBool(&list, state.general.allow_tearing);
+    try list.appendSlice(gpa, ",\"layout\":");
+    try appendJsonString(&list, @tagName(state.general.layout));
+    try list.appendSlice(gpa, ",\"blur_enabled\":");
+    try appendBool(&list, state.general.blur_enabled);
+    try list.appendSlice(gpa, ",\"blur_size\":");
+    try appendInt(&list, state.general.blur_size);
+    try list.appendSlice(gpa, ",\"blur_passes\":");
+    try appendInt(&list, state.general.blur_passes);
+    try list.appendSlice(gpa, ",\"blur_vibrancy\":");
+    try appendFloat(&list, state.general.blur_vibrancy);
+    try list.appendSlice(gpa, ",\"shadow_enabled\":");
+    try appendBool(&list, state.general.shadow_enabled);
+    try list.appendSlice(gpa, ",\"shadow_range\":");
+    try appendInt(&list, state.general.shadow_range);
+    try list.appendSlice(gpa, ",\"shadow_render_power\":");
+    try appendInt(&list, state.general.shadow_render_power);
+    try list.appendSlice(gpa, ",\"shadow_color\":");
+    try appendText(&list, state.general.shadow_color);
+    try list.appendSlice(gpa, ",\"active_border\":");
+    try appendText(&list, state.general.active_border);
+    try list.appendSlice(gpa, ",\"inactive_border\":");
+    try appendText(&list, state.general.inactive_border);
     try list.appendSlice(gpa, "},\"input\":{");
-    try list.appendSlice(gpa, "\"kb_layout\":"); try appendText(&list, state.input.kb_layout);
-    try list.appendSlice(gpa, ",\"kb_variant\":"); try appendText(&list, state.input.kb_variant);
-    try list.appendSlice(gpa, ",\"follow_mouse\":"); try appendInt(&list, state.input.follow_mouse);
-    try list.appendSlice(gpa, ",\"accel_profile\":"); try appendText(&list, state.input.accel_profile);
-    try list.appendSlice(gpa, ",\"sensitivity\":"); try appendFloat(&list, state.input.sensitivity);
-    try list.appendSlice(gpa, ",\"natural_scroll\":"); try appendBool(&list, state.input.natural_scroll);
+    try list.appendSlice(gpa, "\"kb_layout\":");
+    try appendText(&list, state.input.kb_layout);
+    try list.appendSlice(gpa, ",\"kb_variant\":");
+    try appendText(&list, state.input.kb_variant);
+    try list.appendSlice(gpa, ",\"follow_mouse\":");
+    try appendInt(&list, state.input.follow_mouse);
+    try list.appendSlice(gpa, ",\"accel_profile\":");
+    try appendText(&list, state.input.accel_profile);
+    try list.appendSlice(gpa, ",\"sensitivity\":");
+    try appendFloat(&list, state.input.sensitivity);
+    try list.appendSlice(gpa, ",\"natural_scroll\":");
+    try appendBool(&list, state.input.natural_scroll);
     try list.appendSlice(gpa, "},\"animations\":{");
-    try list.appendSlice(gpa, "\"enabled\":"); try appendBool(&list, state.anim.enabled);
+    try list.appendSlice(gpa, "\"enabled\":");
+    try appendBool(&list, state.anim.enabled);
     try list.appendSlice(gpa, ",\"curves\":[");
     for (state.anim.curves[0..state.anim.curves_len], 0..) |*c, i| {
         if (i != 0) try list.append(gpa, ',');
-        try list.appendSlice(gpa, "{\"name\":"); try appendText(&list, c.name);
-        try list.appendSlice(gpa, ",\"type\":"); try appendJsonString(&list, @tagName(c.ctype));
-        try list.appendSlice(gpa, ",\"x1\":"); try appendFloat(&list, c.x1);
-        try list.appendSlice(gpa, ",\"y1\":"); try appendFloat(&list, c.y1);
-        try list.appendSlice(gpa, ",\"x2\":"); try appendFloat(&list, c.x2);
-        try list.appendSlice(gpa, ",\"y2\":"); try appendFloat(&list, c.y2);
-        try list.appendSlice(gpa, ",\"mass\":"); try appendFloat(&list, c.mass);
-        try list.appendSlice(gpa, ",\"stiffness\":"); try appendFloat(&list, c.stiffness);
-        try list.appendSlice(gpa, ",\"dampening\":"); try appendFloat(&list, c.dampening);
+        try list.appendSlice(gpa, "{\"name\":");
+        try appendText(&list, c.name);
+        try list.appendSlice(gpa, ",\"type\":");
+        try appendJsonString(&list, @tagName(c.ctype));
+        try list.appendSlice(gpa, ",\"x1\":");
+        try appendFloat(&list, c.x1);
+        try list.appendSlice(gpa, ",\"y1\":");
+        try appendFloat(&list, c.y1);
+        try list.appendSlice(gpa, ",\"x2\":");
+        try appendFloat(&list, c.x2);
+        try list.appendSlice(gpa, ",\"y2\":");
+        try appendFloat(&list, c.y2);
+        try list.appendSlice(gpa, ",\"mass\":");
+        try appendFloat(&list, c.mass);
+        try list.appendSlice(gpa, ",\"stiffness\":");
+        try appendFloat(&list, c.stiffness);
+        try list.appendSlice(gpa, ",\"dampening\":");
+        try appendFloat(&list, c.dampening);
         try list.append(gpa, '}');
     }
     try list.appendSlice(gpa, "],\"leaves\":[");
     for (state.anim.leaves[0..state.anim.leaves_len], 0..) |*l, i| {
         if (i != 0) try list.append(gpa, ',');
-        try list.appendSlice(gpa, "{\"leaf\":"); try appendText(&list, l.leaf);
-        try list.appendSlice(gpa, ",\"enabled\":"); try appendBool(&list, l.enabled);
-        try list.appendSlice(gpa, ",\"speed\":"); try appendFloat(&list, l.speed);
-        try list.appendSlice(gpa, ",\"curve\":"); try appendText(&list, l.curve);
-        try list.appendSlice(gpa, ",\"style\":"); try appendText(&list, l.style);
+        try list.appendSlice(gpa, "{\"leaf\":");
+        try appendText(&list, l.leaf);
+        try list.appendSlice(gpa, ",\"enabled\":");
+        try appendBool(&list, l.enabled);
+        try list.appendSlice(gpa, ",\"speed\":");
+        try appendFloat(&list, l.speed);
+        try list.appendSlice(gpa, ",\"curve\":");
+        try appendText(&list, l.curve);
+        try list.appendSlice(gpa, ",\"style\":");
+        try appendText(&list, l.style);
         try list.append(gpa, '}');
     }
     try list.appendSlice(gpa, "]},\"monitors\":[");
     for (state.monitors[0..state.monitors_len], 0..) |*m, i| {
         if (i != 0) try list.append(gpa, ',');
-        try list.appendSlice(gpa, "{\"enabled\":"); try appendBool(&list, m.enabled);
-        try list.appendSlice(gpa, ",\"output\":"); try appendText(&list, m.output);
-        try list.appendSlice(gpa, ",\"mode\":"); try appendText(&list, m.mode);
-        try list.appendSlice(gpa, ",\"position\":"); try appendText(&list, m.position);
-        try list.appendSlice(gpa, ",\"scale\":"); try appendText(&list, m.scale);
-        try list.appendSlice(gpa, ",\"vrr\":"); try appendInt(&list, m.vrr);
-        try list.appendSlice(gpa, ",\"transform\":"); try appendInt(&list, m.transform);
+        try list.appendSlice(gpa, "{\"enabled\":");
+        try appendBool(&list, m.enabled);
+        try list.appendSlice(gpa, ",\"output\":");
+        try appendText(&list, m.output);
+        try list.appendSlice(gpa, ",\"mode\":");
+        try appendText(&list, m.mode);
+        try list.appendSlice(gpa, ",\"position\":");
+        try appendText(&list, m.position);
+        try list.appendSlice(gpa, ",\"scale\":");
+        try appendText(&list, m.scale);
+        try list.appendSlice(gpa, ",\"vrr\":");
+        try appendInt(&list, m.vrr);
+        try list.appendSlice(gpa, ",\"transform\":");
+        try appendInt(&list, m.transform);
         try list.append(gpa, '}');
     }
     try list.appendSlice(gpa, "],\"binds\":[");
     for (state.binds[0..state.binds_len], 0..) |*b, i| {
         if (i != 0) try list.append(gpa, ',');
-        try list.appendSlice(gpa, "{\"enabled\":"); try appendBool(&list, b.enabled);
-        try list.appendSlice(gpa, ",\"combo\":"); try appendText(&list, b.combo);
-        try list.appendSlice(gpa, ",\"action\":"); try appendJsonString(&list, @tagName(b.action));
-        try list.appendSlice(gpa, ",\"arg\":"); try appendText(&list, b.arg);
-        try list.appendSlice(gpa, ",\"locked\":"); try appendBool(&list, b.locked);
-        try list.appendSlice(gpa, ",\"repeating\":"); try appendBool(&list, b.repeating);
-        try list.appendSlice(gpa, ",\"mouse\":"); try appendBool(&list, b.mouse);
+        try list.appendSlice(gpa, "{\"enabled\":");
+        try appendBool(&list, b.enabled);
+        try list.appendSlice(gpa, ",\"combo\":");
+        try appendText(&list, b.combo);
+        try list.appendSlice(gpa, ",\"action\":");
+        try appendJsonString(&list, @tagName(b.action));
+        try list.appendSlice(gpa, ",\"arg\":");
+        try appendText(&list, b.arg);
+        try list.appendSlice(gpa, ",\"locked\":");
+        try appendBool(&list, b.locked);
+        try list.appendSlice(gpa, ",\"repeating\":");
+        try appendBool(&list, b.repeating);
+        try list.appendSlice(gpa, ",\"mouse\":");
+        try appendBool(&list, b.mouse);
         try list.append(gpa, '}');
     }
     try list.appendSlice(gpa, "],\"window_rules\":[");
     for (state.wrules[0..state.wrules_len], 0..) |*r, i| {
         if (i != 0) try list.append(gpa, ',');
-        try list.appendSlice(gpa, "{\"enabled\":"); try appendBool(&list, r.enabled);
-        try list.appendSlice(gpa, ",\"name\":"); try appendText(&list, r.name);
-        try list.appendSlice(gpa, ",\"class\":"); try appendText(&list, r.class);
-        try list.appendSlice(gpa, ",\"title\":"); try appendText(&list, r.title);
-        try list.appendSlice(gpa, ",\"app_id\":"); try appendText(&list, r.app_id);
-        try list.appendSlice(gpa, ",\"workspace\":"); try appendText(&list, r.workspace);
-        try list.appendSlice(gpa, ",\"xwayland\":"); try appendInt(&list, r.xwayland);
-        try list.appendSlice(gpa, ",\"float_state\":"); try appendInt(&list, r.float_state);
-        try list.appendSlice(gpa, ",\"opts\":"); try appendText(&list, r.opts);
+        try list.appendSlice(gpa, "{\"enabled\":");
+        try appendBool(&list, r.enabled);
+        try list.appendSlice(gpa, ",\"name\":");
+        try appendText(&list, r.name);
+        try list.appendSlice(gpa, ",\"class\":");
+        try appendText(&list, r.class);
+        try list.appendSlice(gpa, ",\"title\":");
+        try appendText(&list, r.title);
+        try list.appendSlice(gpa, ",\"app_id\":");
+        try appendText(&list, r.app_id);
+        try list.appendSlice(gpa, ",\"workspace\":");
+        try appendText(&list, r.workspace);
+        try list.appendSlice(gpa, ",\"xwayland\":");
+        try appendInt(&list, r.xwayland);
+        try list.appendSlice(gpa, ",\"float_state\":");
+        try appendInt(&list, r.float_state);
+        try list.appendSlice(gpa, ",\"opts\":");
+        try appendText(&list, r.opts);
         try list.append(gpa, '}');
     }
     try list.appendSlice(gpa, "],\"workspace_rules\":[");
     for (state.wsrules[0..state.wsrules_len], 0..) |*r, i| {
         if (i != 0) try list.append(gpa, ',');
-        try list.appendSlice(gpa, "{\"enabled\":"); try appendBool(&list, r.enabled);
-        try list.appendSlice(gpa, ",\"workspace\":"); try appendText(&list, r.workspace);
-        try list.appendSlice(gpa, ",\"monitor\":"); try appendText(&list, r.monitor);
-        try list.appendSlice(gpa, ",\"opts\":"); try appendText(&list, r.opts);
+        try list.appendSlice(gpa, "{\"enabled\":");
+        try appendBool(&list, r.enabled);
+        try list.appendSlice(gpa, ",\"workspace\":");
+        try appendText(&list, r.workspace);
+        try list.appendSlice(gpa, ",\"monitor\":");
+        try appendText(&list, r.monitor);
+        try list.appendSlice(gpa, ",\"opts\":");
+        try appendText(&list, r.opts);
         try list.append(gpa, '}');
     }
     try list.appendSlice(gpa, "],\"layer_rules\":[");
     for (state.lrules[0..state.lrules_len], 0..) |*r, i| {
         if (i != 0) try list.append(gpa, ',');
-        try list.appendSlice(gpa, "{\"enabled\":"); try appendBool(&list, r.enabled);
-        try list.appendSlice(gpa, ",\"name\":"); try appendText(&list, r.name);
-        try list.appendSlice(gpa, ",\"namespace\":"); try appendText(&list, r.namespace);
-        try list.appendSlice(gpa, ",\"opts\":"); try appendText(&list, r.opts);
+        try list.appendSlice(gpa, "{\"enabled\":");
+        try appendBool(&list, r.enabled);
+        try list.appendSlice(gpa, ",\"name\":");
+        try appendText(&list, r.name);
+        try list.appendSlice(gpa, ",\"namespace\":");
+        try appendText(&list, r.namespace);
+        try list.appendSlice(gpa, ",\"opts\":");
+        try appendText(&list, r.opts);
         try list.append(gpa, '}');
     }
     try list.appendSlice(gpa, "],\"autostart\":[");
@@ -704,8 +778,10 @@ fn buildStateJson() ![]u8 {
     try list.appendSlice(gpa, "],\"env\":[");
     for (state.envs[0..state.envs_len], 0..) |*e, i| {
         if (i != 0) try list.append(gpa, ',');
-        try list.appendSlice(gpa, "{\"key\":"); try appendText(&list, e.key);
-        try list.appendSlice(gpa, ",\"value\":"); try appendText(&list, e.value);
+        try list.appendSlice(gpa, "{\"key\":");
+        try appendText(&list, e.key);
+        try list.appendSlice(gpa, ",\"value\":");
+        try appendText(&list, e.value);
         try list.append(gpa, '}');
     }
     try list.appendSlice(gpa, "]}");
@@ -1205,11 +1281,14 @@ fn appendLuaConfigBlock(list: *std.ArrayList(u8)) !void {
     try list.appendSlice(gpa, "hl.config({\n");
 
     try list.appendSlice(gpa, "\tgeneral = {\n");
-    try list.appendSlice(gpa, "\t\tgaps_in = "); try appendInt(list, state.general.gaps_in);
+    try list.appendSlice(gpa, "\t\tgaps_in = ");
+    try appendInt(list, state.general.gaps_in);
     try list.append(gpa, ',');
-    try list.appendSlice(gpa, "\n\t\tgaps_out = "); try appendInt(list, state.general.gaps_out);
+    try list.appendSlice(gpa, "\n\t\tgaps_out = ");
+    try appendInt(list, state.general.gaps_out);
     try list.append(gpa, ',');
-    try list.appendSlice(gpa, "\n\t\tborder_size = "); try appendInt(list, state.general.border_size);
+    try list.appendSlice(gpa, "\n\t\tborder_size = ");
+    try appendInt(list, state.general.border_size);
     try list.append(gpa, ',');
     var color_buf: [64]u8 = undefined;
     try list.appendSlice(gpa, "\n\t\tcol = {\n\t\t\tactive_border = { colors = { ");
@@ -1217,47 +1296,68 @@ fn appendLuaConfigBlock(list: *std.ArrayList(u8)) !void {
     try list.appendSlice(gpa, " } },\n\t\t\tinactive_border = ");
     try appendLuaString(list, rgbaFromHex(state.general.inactive_border.slice(), &color_buf));
     try list.appendSlice(gpa, ",\n\t\t},\n");
-    try list.appendSlice(gpa, "\t\tallow_tearing = "); try appendBool(list, state.general.allow_tearing);
+    try list.appendSlice(gpa, "\t\tallow_tearing = ");
+    try appendBool(list, state.general.allow_tearing);
     try list.append(gpa, ',');
-    try list.appendSlice(gpa, "\n\t\tlayout = "); try appendLuaString(list, @tagName(state.general.layout));
+    try list.appendSlice(gpa, "\n\t\tlayout = ");
+    try appendLuaString(list, @tagName(state.general.layout));
     try list.append(gpa, ',');
     try list.appendSlice(gpa, "\n\t},\n");
 
     try list.appendSlice(gpa, "\tdecoration = {\n");
-    try list.appendSlice(gpa, "\t\trounding = "); try appendInt(list, state.general.rounding);
+    try list.appendSlice(gpa, "\t\trounding = ");
+    try appendInt(list, state.general.rounding);
     try list.append(gpa, ',');
-    try list.appendSlice(gpa, "\n\t\trounding_power = "); try appendLuaNumber(list, state.general.rounding_power);
+    try list.appendSlice(gpa, "\n\t\trounding_power = ");
+    try appendLuaNumber(list, state.general.rounding_power);
     try list.append(gpa, ',');
-    try list.appendSlice(gpa, "\n\t\tactive_opacity = "); try appendLuaNumber(list, state.general.active_opacity);
+    try list.appendSlice(gpa, "\n\t\tactive_opacity = ");
+    try appendLuaNumber(list, state.general.active_opacity);
     try list.append(gpa, ',');
-    try list.appendSlice(gpa, "\n\t\tinactive_opacity = "); try appendLuaNumber(list, state.general.inactive_opacity);
+    try list.appendSlice(gpa, "\n\t\tinactive_opacity = ");
+    try appendLuaNumber(list, state.general.inactive_opacity);
     try list.append(gpa, ',');
-    try list.appendSlice(gpa, "\n\t\tshadow = {\n\t\t\tenabled = "); try appendBool(list, state.general.shadow_enabled);
-    try list.appendSlice(gpa, ",\n\t\t\trange = "); try appendInt(list, state.general.shadow_range);
-    try list.appendSlice(gpa, ",\n\t\t\trender_power = "); try appendInt(list, state.general.shadow_render_power);
-    try list.appendSlice(gpa, ",\n\t\t\tcolor = "); try appendLuaString(list, state.general.shadow_color.slice());
+    try list.appendSlice(gpa, "\n\t\tshadow = {\n\t\t\tenabled = ");
+    try appendBool(list, state.general.shadow_enabled);
+    try list.appendSlice(gpa, ",\n\t\t\trange = ");
+    try appendInt(list, state.general.shadow_range);
+    try list.appendSlice(gpa, ",\n\t\t\trender_power = ");
+    try appendInt(list, state.general.shadow_render_power);
+    try list.appendSlice(gpa, ",\n\t\t\tcolor = ");
+    try appendLuaString(list, state.general.shadow_color.slice());
     try list.appendSlice(gpa, ",\n\t\t},\n");
-    try list.appendSlice(gpa, "\t\tblur = {\n\t\t\tenabled = "); try appendBool(list, state.general.blur_enabled);
-    try list.appendSlice(gpa, ",\n\t\t\tsize = "); try appendInt(list, state.general.blur_size);
-    try list.appendSlice(gpa, ",\n\t\t\tpasses = "); try appendInt(list, state.general.blur_passes);
-    try list.appendSlice(gpa, ",\n\t\t\tvibrancy = "); try appendLuaNumber(list, state.general.blur_vibrancy);
+    try list.appendSlice(gpa, "\t\tblur = {\n\t\t\tenabled = ");
+    try appendBool(list, state.general.blur_enabled);
+    try list.appendSlice(gpa, ",\n\t\t\tsize = ");
+    try appendInt(list, state.general.blur_size);
+    try list.appendSlice(gpa, ",\n\t\t\tpasses = ");
+    try appendInt(list, state.general.blur_passes);
+    try list.appendSlice(gpa, ",\n\t\t\tvibrancy = ");
+    try appendLuaNumber(list, state.general.blur_vibrancy);
     try list.appendSlice(gpa, ",\n\t\t},\n\t},\n");
 
-    try list.appendSlice(gpa, "\tanimations = { enabled = "); try appendBool(list, state.anim.enabled);
+    try list.appendSlice(gpa, "\tanimations = { enabled = ");
+    try appendBool(list, state.anim.enabled);
     try list.appendSlice(gpa, " },\n");
 
     try list.appendSlice(gpa, "\tinput = {\n");
-    try list.appendSlice(gpa, "\t\tkb_layout = "); try appendLuaString(list, state.input.kb_layout.slice());
+    try list.appendSlice(gpa, "\t\tkb_layout = ");
+    try appendLuaString(list, state.input.kb_layout.slice());
     try list.append(gpa, ',');
-    try list.appendSlice(gpa, "\n\t\tkb_variant = "); try appendLuaString(list, state.input.kb_variant.slice());
+    try list.appendSlice(gpa, "\n\t\tkb_variant = ");
+    try appendLuaString(list, state.input.kb_variant.slice());
     try list.append(gpa, ',');
-    try list.appendSlice(gpa, "\n\t\tfollow_mouse = "); try appendInt(list, state.input.follow_mouse);
+    try list.appendSlice(gpa, "\n\t\tfollow_mouse = ");
+    try appendInt(list, state.input.follow_mouse);
     try list.append(gpa, ',');
-    try list.appendSlice(gpa, "\n\t\taccel_profile = "); try appendLuaString(list, state.input.accel_profile.slice());
+    try list.appendSlice(gpa, "\n\t\taccel_profile = ");
+    try appendLuaString(list, state.input.accel_profile.slice());
     try list.append(gpa, ',');
-    try list.appendSlice(gpa, "\n\t\tsensitivity = "); try appendLuaNumber(list, state.input.sensitivity);
+    try list.appendSlice(gpa, "\n\t\tsensitivity = ");
+    try appendLuaNumber(list, state.input.sensitivity);
     try list.append(gpa, ',');
-    try list.appendSlice(gpa, "\n\t\ttouchpad = { natural_scroll = "); try appendBool(list, state.input.natural_scroll);
+    try list.appendSlice(gpa, "\n\t\ttouchpad = { natural_scroll = ");
+    try appendBool(list, state.input.natural_scroll);
     try list.appendSlice(gpa, " },\n\t},\n");
 
     try list.appendSlice(gpa, "\tmisc = {\n\t\tforce_default_wallpaper = 0,\n\t\tdisable_hyprland_logo = true,\n\t},\n");

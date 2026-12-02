@@ -8,7 +8,17 @@
 
 const std = @import("std");
 
-const c = @cImport(@cInclude("gdkpixbuf_shim.h"));
+// gdkpixbuf_shim.h is plain C; Zig 0.17 has no @cImport, so declare the
+// handful of symbols directly instead of translating the header.
+const SimpbarPixbuf = opaque {};
+extern fn simpbar_pixbuf_load(path: [*:0]const u8, target_size: c_int) ?*SimpbarPixbuf;
+extern fn simpbar_pixbuf_free(pb: *SimpbarPixbuf) void;
+extern fn simpbar_pixbuf_width(pb: *SimpbarPixbuf) c_int;
+extern fn simpbar_pixbuf_height(pb: *SimpbarPixbuf) c_int;
+extern fn simpbar_pixbuf_rowstride(pb: *SimpbarPixbuf) c_int;
+extern fn simpbar_pixbuf_channels(pb: *SimpbarPixbuf) c_int;
+extern fn simpbar_pixbuf_has_alpha(pb: *SimpbarPixbuf) c_int;
+extern fn simpbar_pixbuf_pixels(pb: *SimpbarPixbuf) [*]const u8;
 
 /// Cover tile interior in px (64px tile minus the 1px card border ring).
 pub const COVER_PX: u8 = 62;
@@ -20,16 +30,16 @@ pub const COVER_BYTES: usize = @as(usize, COVER_PX) * COVER_PX * 4;
 /// null on any failure (missing file, unsupported format, decode error) —
 /// the caller keeps the placeholder tile.
 pub fn decodeCover(path: [:0]const u8, out: *[COVER_BYTES]u8) ?struct { w: u8, h: u8 } {
-    const pb = c.simpbar_pixbuf_load(path.ptr, COVER_PX) orelse return null;
-    defer c.simpbar_pixbuf_free(pb);
-    const w = c.simpbar_pixbuf_width(pb);
-    const h = c.simpbar_pixbuf_height(pb);
+    const pb = simpbar_pixbuf_load(path.ptr, COVER_PX) orelse return null;
+    defer simpbar_pixbuf_free(pb);
+    const w = simpbar_pixbuf_width(pb);
+    const h = simpbar_pixbuf_height(pb);
     if (w <= 0 or h <= 0 or w > COVER_PX or h > COVER_PX) return null;
-    const channels = c.simpbar_pixbuf_channels(pb);
+    const channels = simpbar_pixbuf_channels(pb);
     if (channels != 3 and channels != 4) return null;
-    const rowstride: usize = @intCast(c.simpbar_pixbuf_rowstride(pb));
-    const has_alpha = c.simpbar_pixbuf_has_alpha(pb) != 0;
-    const src = c.simpbar_pixbuf_pixels(pb);
+    const rowstride: usize = @intCast(simpbar_pixbuf_rowstride(pb));
+    const has_alpha = simpbar_pixbuf_has_alpha(pb) != 0;
+    const src = simpbar_pixbuf_pixels(pb);
     const uw: usize = @intCast(w);
     const uh: usize = @intCast(h);
     const uch: usize = @intCast(channels);

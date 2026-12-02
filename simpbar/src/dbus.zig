@@ -192,7 +192,7 @@ pub const Connection = struct {
         var fixed: [16]u8 = undefined;
         try readAll(self.fd, &fixed);
         if (fixed[0] != 'l') return error.UnsupportedEndian; // we only speak little-endian
-        const msg_type: MessageType = @enumFromInt(fixed[1]);
+        const msg_type: MessageType = @fromBackingInt(@intCast(fixed[1]));
         const body_len = std.mem.readInt(u32, fixed[4..8], .little);
         const fields_len = std.mem.readInt(u32, fixed[12..16], .little);
 
@@ -384,7 +384,7 @@ fn buildMessage(gpa: std.mem.Allocator, msg_type: MessageType, serial: u32, fiel
     errdefer list.deinit(gpa);
 
     try list.append(gpa, 'l');
-    try list.append(gpa, @intFromEnum(msg_type));
+    try list.append(gpa, @backingInt(msg_type));
     try list.append(gpa, 0); // flags
     try list.append(gpa, 1); // protocol version
     try appendU32(&list, gpa, @intCast(body.len));

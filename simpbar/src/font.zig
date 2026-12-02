@@ -3,12 +3,30 @@
 //! demand (8-bit anti-aliased coverage), and caches them by codepoint —
 //! rasterizing on every redraw would be wasteful given how often the mpris
 //! scroll animation redraws.
+//!
+//! FreeType is reached through the plain-C shim in font_shim.c: Zig 0.17
+//! removed @cImport, and FT_FaceRec's deep size/metrics/glyph layout is not
+//! something worth hand-mapping in Zig.
 
 const std = @import("std");
-const c = @cImport({
-    @cInclude("ft2build.h");
-    @cInclude("freetype/freetype.h");
-});
+
+const FontHandle = opaque {};
+const GlyphBitmap = extern struct {
+    width: u32,
+    height: u32,
+    pitch: i32,
+    bitmap_left: i32,
+    bitmap_top: i32,
+    advance_x: i32,
+    buffer: ?[*]const u8,
+};
+
+extern fn simpbar_font_open(path: [*:0]const u8, pixel_size: c_uint) ?*FontHandle;
+extern fn simpbar_font_close(font: *FontHandle) void;
+extern fn simpbar_font_ascent(font: *const FontHandle) i32;
+extern fn simpbar_font_descent(font: *const FontHandle) i32;
+extern fn simpbar_font_set_size(font: *FontHandle, pixel_size: c_uint) c_int;
+extern fn simpbar_font_load(font: *FontHandle, codepoint: u32, out: *GlyphBitmap) c_int;
 
 /// A Nerd Font covers both ordinary text and the icon glyphs waybar's
 /// config uses (Private Use Area codepoints) — same icon set regardless of
@@ -39,26 +57,18 @@ pub const BigGlyph = struct {
 
 pub const Font = struct {
     gpa: std.mem.Allocator,
-    library: c.FT_Library,
-    face: c.FT_Face,
+    handle: *FontHandle,
     cache: std.AutoHashMap(u32, Glyph),
     pixel_size: u32,
 
     pub fn init(gpa: std.mem.Allocator, path: [:0]const u8, pixel_size: u32) !Font {
-        var library: c.FT_Library = undefined;
-        if (c.FT_Init_FreeType(&library) != 0) return error.FreeTypeInitFailed;
-        errdefer _ = c.FT_Done_FreeType(library);
-
-        var face: c.FT_Face = undefined;
-        if (c.FT_New_Face(library, path.ptr, 0, &face) != 0) return error.FontLoadFailed;
-        errdefer _ = c.FT_Done_Face(face);
-
-        if (c.FT_Set_Pixel_Sizes(face, 0, pixel_size) != 0) return error.SetPixelSizeFailed;
+        const handle = simpbar_font_open(path.ptr, pixel_size) orelse
+            return error.FontLoadFailed;
+        errdefer simpbar_font_close(handle);
 
         return Font{
             .gpa = gpa,
-            .library = library,
-            .face = face,
+            .handle = handle,
             .cache = std.AutoHashMap(u32, Glyph).init(gpa),
             .pixel_size = pixel_size,
         };
@@ -68,19 +78,18 @@ pub const Font = struct {
         var it = self.cache.valueIterator();
         while (it.next()) |g| self.gpa.free(g.pixels);
         self.cache.deinit();
-        _ = c.FT_Done_Face(self.face);
-        _ = c.FT_Done_FreeType(self.library);
+        simpbar_font_close(self.handle);
     }
 
     /// Ascent in pixels — how far above the baseline the font's tallest
     /// glyphs reach. Used to convert a "center this text vertically" target
     /// into a baseline y-coordinate for drawing.
     pub fn ascentPx(self: *const Font) i32 {
-        return @intCast(self.face.*.size.*.metrics.ascender >> 6);
+        return simpbar_font_ascent(self.handle);
     }
 
     pub fn descentPx(self: *const Font) i32 {
-        return @intCast(@abs(self.face.*.size.*.metrics.descender) >> 6);
+        return @intCast(@abs(simpbar_font_descent(self.handle)));
     }
 
     /// Rasterizes (or returns the cached bitmap for) one codepoint.
@@ -89,25 +98,19 @@ pub const Font = struct {
         if (gop.found_existing) return gop.value_ptr;
         errdefer _ = self.cache.remove(codepoint);
 
-        if (c.FT_Load_Char(self.face, codepoint, c.FT_LOAD_RENDER) != 0) return error.GlyphLoadFailed;
-        const slot = self.face.*.glyph;
-        const bmp = slot.*.bitmap;
+        var bmp: GlyphBitmap = undefined;
+        if (simpbar_font_load(self.handle, codepoint, &bmp) != 0) return error.GlyphLoadFailed;
 
-        const pixels = try self.gpa.alloc(u8, @as(usize, bmp.width) * bmp.rows);
+        const pixels = try self.gpa.alloc(u8, @as(usize, bmp.width) * bmp.height);
         errdefer self.gpa.free(pixels);
-        const pitch: usize = @intCast(@abs(bmp.pitch));
-        var row: u32 = 0;
-        while (row < bmp.rows) : (row += 1) {
-            const src = bmp.buffer[row * pitch ..][0..bmp.width];
-            @memcpy(pixels[row * bmp.width ..][0..bmp.width], src);
-        }
+        copyBitmap(&bmp, pixels);
 
         gop.value_ptr.* = Glyph{
             .width = bmp.width,
-            .height = bmp.rows,
-            .bitmap_left = slot.*.bitmap_left,
-            .bitmap_top = slot.*.bitmap_top,
-            .advance_x = @intCast(slot.*.advance.x >> 6),
+            .height = bmp.height,
+            .bitmap_left = bmp.bitmap_left,
+            .bitmap_top = bmp.bitmap_top,
+            .advance_x = bmp.advance_x,
             .pixels = pixels,
         };
         return gop.value_ptr;
@@ -122,26 +125,36 @@ pub const Font = struct {
     /// (the weather arm) gate on codepoint coverage themselves.
     pub fn glyphScaled(self: *Font, codepoint: u32, scale: u32) !BigGlyph {
         if (scale < 1) return error.SetPixelSizeFailed;
-        if (c.FT_Set_Pixel_Sizes(self.face, 0, self.pixel_size * scale) != 0) return error.SetPixelSizeFailed;
-        defer _ = c.FT_Set_Pixel_Sizes(self.face, 0, self.pixel_size);
-        if (c.FT_Load_Char(self.face, codepoint, c.FT_LOAD_RENDER) != 0) return error.GlyphLoadFailed;
-        const slot = self.face.*.glyph;
-        const bmp = slot.*.bitmap;
-        const pixels = try self.gpa.alloc(u8, @as(usize, bmp.width) * bmp.rows);
+        if (simpbar_font_set_size(self.handle, self.pixel_size * scale) != 0)
+            return error.SetPixelSizeFailed;
+        defer _ = simpbar_font_set_size(self.handle, self.pixel_size);
+
+        var bmp: GlyphBitmap = undefined;
+        if (simpbar_font_load(self.handle, codepoint, &bmp) != 0) return error.GlyphLoadFailed;
+        const pixels = try self.gpa.alloc(u8, @as(usize, bmp.width) * bmp.height);
         errdefer self.gpa.free(pixels);
-        const pitch: usize = @intCast(@abs(bmp.pitch));
-        var row: u32 = 0;
-        while (row < bmp.rows) : (row += 1) {
-            const src = bmp.buffer[row * pitch ..][0..bmp.width];
-            @memcpy(pixels[row * bmp.width ..][0..bmp.width], src);
-        }
+        copyBitmap(&bmp, pixels);
+
         return BigGlyph{
             .width = bmp.width,
-            .height = bmp.rows,
-            .bitmap_left = slot.*.bitmap_left,
-            .bitmap_top = slot.*.bitmap_top,
-            .advance_x = @intCast(slot.*.advance.x >> 6),
+            .height = bmp.height,
+            .bitmap_left = bmp.bitmap_left,
+            .bitmap_top = bmp.bitmap_top,
+            .advance_x = bmp.advance_x,
             .pixels = pixels,
         };
     }
 };
+
+/// Copies one FreeType 8-bit bitmap into a tightly packed width×height
+/// buffer, skipping the row padding FreeType's pitch may include.
+fn copyBitmap(bmp: *const GlyphBitmap, pixels: []u8) void {
+    if (bmp.width == 0 or bmp.height == 0) return;
+    const buffer = bmp.buffer orelse return;
+    const pitch: usize = @intCast(@abs(bmp.pitch));
+    var row: u32 = 0;
+    while (row < bmp.height) : (row += 1) {
+        const src = buffer[row * pitch ..][0..bmp.width];
+        @memcpy(pixels[row * bmp.width ..][0..bmp.width], src);
+    }
+}

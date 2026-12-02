@@ -34,6 +34,15 @@ pub fn build(b: *Build) !void {
     scanner.generate("xdg_wm_base", 3);
     scanner.generate("zwlr_layer_shell_v1", 4);
 
+    // Zig 0.17 forbids one source file belonging to two modules, so the
+    // bufPrintZ shim the GTK helpers share is a module rather than a file
+    // copied around the tree.
+    const fmtz_mod = b.createModule(.{
+        .root_source_file = b.path("src/fmtz.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     const exe_mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
@@ -41,6 +50,7 @@ pub fn build(b: *Build) !void {
         .link_libc = true,
     });
     exe_mod.addImport("wayland", wayland_mod);
+    exe_mod.addImport("fmtz", fmtz_mod);
     exe_mod.linkSystemLibrary("wayland-client", .{});
     exe_mod.linkSystemLibrary("freetype2", .{}); // real Nerd Font/Unicode glyph rendering (src/font.zig)
     exe_mod.linkSystemLibrary("gdk-pixbuf-2.0", .{}); // tray icon-name -> PNG/SVG decode (src/icontheme.zig)
@@ -50,24 +60,24 @@ pub fn build(b: *Build) !void {
     // directly (G_GNUC_BEGIN_IGNORE_DEPRECATIONS expands to back-to-back
     // _Pragma(...) invocations translate-c chokes on) — src/gdkpixbuf_shim.c
     // wraps the parts we need behind a plain C API instead, compiled here
-    // by a real C compiler; icontheme.zig only @cImports the shim's header.
+    // by a real C compiler; icontheme.zig declares those few symbols as
+    // plain externs (Zig 0.17 removed @cImport entirely).
     exe_mod.addIncludePath(b.path("src"));
     exe_mod.addCSourceFile(.{ .file = b.path("src/gdkpixbuf_shim.c"), .flags = &.{} });
+    // FreeType wrapper: Zig 0.17 removed @cImport, so font.zig talks to
+    // these plain-C entry points instead of translating freetype.h.
+    exe_mod.addCSourceFile(.{ .file = b.path("src/font_shim.c"), .flags = &.{} });
 
     const exe = b.addExecutable(.{
         .name = "simpbar",
         .root_module = exe_mod,
     });
-    // Zig 0.16 defaults Debug builds to the self-hosted x86 backend +
-    // self-hosted ELF linker, and both fall over on this project:
-    //   - the backend segfaults compiling the Debug binaries
-    //     ("process terminated with signal SEGV"), and
-    //   - zig ld cannot handle the R_X86_64_PC64 relocations in the
-    //     .sframe section that GCC 16's crt1.o ships
-    //     ("fatal linker error: unhandled relocation type ...
-    //      in crt1.o:.sframe").
-    // ReleaseFast already picks LLVM+LLD by mode default; pin both
-    // explicitly so every optimize mode builds the same way.
+    // Keep every optimize mode on LLVM + LLD. ReleaseFast already picks
+    // both by mode default, but pinning them explicitly means Debug builds
+    // use the same backend/linker as the binaries the installer ships
+    // (Zig's self-hosted x86 backend/linker have historically been the
+    // first thing to break on this tree, and are not worth re-testing on
+    // every Zig upgrade).
     exe.use_llvm = true;
     exe.use_lld = true;
 
@@ -103,6 +113,7 @@ pub fn build(b: *Build) !void {
         .optimize = optimize,
         .link_libc = true,
     });
+    welcome_mod.addImport("fmtz", fmtz_mod);
     welcome_mod.linkSystemLibrary("gtk4", .{});
     welcome_mod.linkSystemLibrary("libadwaita-1", .{});
     welcome_mod.linkSystemLibrary("gobject-2.0", .{});
@@ -113,7 +124,7 @@ pub fn build(b: *Build) !void {
         .name = "simpbar-welcome",
         .root_module = welcome_mod,
     });
-    welcome_exe.use_llvm = true; // see simpbar exe above: Debug defaults SEGV/ld-lld
+    welcome_exe.use_llvm = true; // see simpbar exe above: consistent LLVM/LLD
     welcome_exe.use_lld = true;
     b.installArtifact(welcome_exe);
 
@@ -132,6 +143,7 @@ pub fn build(b: *Build) !void {
         .optimize = optimize,
         .link_libc = true,
     });
+    config_mod.addImport("fmtz", fmtz_mod);
     config_mod.linkSystemLibrary("gtk4", .{});
     config_mod.linkSystemLibrary("libadwaita-1", .{});
     config_mod.linkSystemLibrary("gobject-2.0", .{});
@@ -142,7 +154,7 @@ pub fn build(b: *Build) !void {
         .name = "simpbar-config",
         .root_module = config_mod,
     });
-    config_exe.use_llvm = true; // see simpbar exe above: Debug defaults SEGV/ld-lld
+    config_exe.use_llvm = true; // see simpbar exe above: consistent LLVM/LLD
     config_exe.use_lld = true;
     b.installArtifact(config_exe);
 

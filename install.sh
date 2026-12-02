@@ -607,7 +607,6 @@ fi
 
 # ── Step 2: window manager ───────────────────────────────────────────
 step "Choosing your window manager"
-step "Choosing your window manager"
 
 printf '\n  %sHyprland%s is the default setup (Lua config, %s~/.config/hypr%s).\n' "$C_YELLOW" "$C_RESET" "$C_CYAN" "$C_RESET"
 printf '  %sMangoWM%s uses your shipped %s~/.config/mango%s config (flat files\n' "$C_YELLOW" "$C_RESET" "$C_CYAN" "$C_RESET"
@@ -709,21 +708,52 @@ ok "Created ~/{${HOME_DIRS[*]// /,}}"
 step "Fetching simpbar theme"
 mkdir -p ~/.config
 
-run_spinner "Downloading simpbar config" \
-    curl -fL -o /tmp/simpbar.zip https://github.com/jaytheoutpatient/simpbar/archive/refs/heads/main.zip \
-    || die "Could not download simpbar (check your network connection)."
+# Prefer the checkout this script lives in when it was invoked from a local
+# clone (`bash install.sh`). That is what makes installing/testing working-tree
+# changes possible instead of silently building whatever is on GitHub main.
+# `curl ... | bash` has no usable script path and still downloads the archive.
+SRC_ROOT=""
+SRC_DOWNLOADED=0
+_script_path="${BASH_SOURCE[0]:-}"
+if [ -n "$_script_path" ] && [ -f "$_script_path" ]; then
+    _script_dir="$(cd "$(dirname "$_script_path")" 2>/dev/null && pwd)" || _script_dir=""
+    if [ -n "$_script_dir" ] \
+       && [ -d "$_script_dir/simpbar" ] \
+       && [ -d "$_script_dir/simpbar-shell" ] \
+       && [ -d "$_script_dir/matugen" ]; then
+        SRC_ROOT="$_script_dir"
+        ok "Using local simpbar checkout at $SRC_ROOT"
+    fi
+    unset _script_dir
+fi
+unset _script_path
 
-run_spinner "Extracting archive" \
-    unzip -o /tmp/simpbar.zip -d /tmp/simpbar-temp \
-    || die "Could not extract simpbar archive."
-rm -f /tmp/simpbar.zip
+cleanup_src() {
+    if [ "$SRC_DOWNLOADED" = 1 ]; then
+        rm -rf /tmp/simpbar-temp
+    fi
+    return 0
+}
+
+if [ -z "$SRC_ROOT" ]; then
+    run_spinner "Downloading simpbar config" \
+        curl -fL -o /tmp/simpbar.zip https://github.com/jaytheoutpatient/simpbar/archive/refs/heads/main.zip \
+        || die "Could not download simpbar (check your network connection)."
+
+    run_spinner "Extracting archive" \
+        unzip -o /tmp/simpbar.zip -d /tmp/simpbar-temp \
+        || die "Could not extract simpbar archive."
+    rm -f /tmp/simpbar.zip
+    SRC_ROOT="/tmp/simpbar-temp/simpbar-main"
+    SRC_DOWNLOADED=1
+fi
 
 # CONFIG_DIRS was chosen in Step 2 (hypr… for Hyprland, mango… for MangoWM);
 # verify the archive actually carries the whole set.
 for d in "${CONFIG_DIRS[@]}" simpbar; do
-    if [ ! -d "/tmp/simpbar-temp/simpbar-main/$d" ]; then
-        rm -rf /tmp/simpbar-temp
-        die "Downloaded archive did not contain a $d/ directory — layout may have changed upstream."
+    if [ ! -d "$SRC_ROOT/$d" ]; then
+        cleanup_src
+        die "simpbar source is missing $d/ — is this a complete checkout/archive?"
     fi
 done
 
@@ -748,7 +778,7 @@ for d in "${CONFIG_DIRS[@]}"; do
     # `cp -r` would overwrite the user's live configs every update —
     # notably ~/.config/mango/cfg/monitors.conf and ~/.config/hypr/*.lua —
     # wiping monitor settings back to shipped defaults.
-    cp -rn "/tmp/simpbar-temp/simpbar-main/$d" ~/.config/
+    cp -rn "$SRC_ROOT/$d" ~/.config/
 done
 # Fix matugen layout: templates in templates/ subdir, scripts in root
 if [ -d ~/.config/matugen ]; then
@@ -774,31 +804,39 @@ fi
 # packages below (zig, freetype2, ...) are installed.
 mkdir -p ~/.local/share/simpbar
 rm -rf ~/.local/share/simpbar/simpbar
-cp -r /tmp/simpbar-temp/simpbar-main/simpbar ~/.local/share/simpbar/simpbar
+cp -r "$SRC_ROOT/simpbar" ~/.local/share/simpbar/simpbar
+# Never carry a checkout's build cache into the installed source: a stale
+# zig-pkg/.zig-cache can pin an old dependency or Zig API level.
+rm -rf ~/.local/share/simpbar/simpbar/.zig-cache \
+       ~/.local/share/simpbar/simpbar/zig-out \
+       ~/.local/share/simpbar/simpbar/zig-pkg
 ok "simpbar source placed in ~/.local/share/simpbar/simpbar"
 
 # simpbar-shell (desktop widgets) is source like the bar, staged beside it so
 # its build.zig can import the bar's font/logging modules over ../simpbar/...
-if [ ! -d "/tmp/simpbar-temp/simpbar-main/simpbar-shell" ]; then
-    rm -rf /tmp/simpbar-temp
-    die "Downloaded archive did not contain a simpbar-shell/ directory — layout may have changed upstream."
+if [ ! -d "$SRC_ROOT/simpbar-shell" ]; then
+    cleanup_src
+    die "simpbar source is missing simpbar-shell/ — is this a complete checkout/archive?"
 fi
 rm -rf ~/.local/share/simpbar/simpbar-shell
-cp -r /tmp/simpbar-temp/simpbar-main/simpbar-shell ~/.local/share/simpbar/simpbar-shell
+cp -r "$SRC_ROOT/simpbar-shell" ~/.local/share/simpbar/simpbar-shell
+rm -rf ~/.local/share/simpbar/simpbar-shell/.zig-cache \
+       ~/.local/share/simpbar/simpbar-shell/zig-out \
+       ~/.local/share/simpbar/simpbar-shell/zig-pkg
 ok "simpbar-shell source placed in ~/.local/share/simpbar/simpbar-shell"
 
-# The bar's config-pin icon stages with the sources: the /tmp archive is
+# The bar's config-pin icon stages with the sources: a downloaded archive is
 # cleaned below to free space for package installs and builds, long before
 # the .desktop/icon step runs — referencing the archive there always misses.
 mkdir -p ~/.local/share/simpbar/assets/icons
-if cp /tmp/simpbar-temp/simpbar-main/assets/icons/simpbar-config.svg ~/.local/share/simpbar/assets/icons/ 2>/dev/null; then
+if cp "$SRC_ROOT/assets/icons/simpbar-config.svg" ~/.local/share/simpbar/assets/icons/ 2>/dev/null; then
     ok "simpbar-config icon staged"
 else
     warn "simpbar-config.svg missing from the repo checkout (bar pin falls back to text)"
 fi
 # Same deal for the welcome-pin icon (bird logo SVG, traced from the
 # pasted PNG master — vectors scale to any size, so it lives in scalable/).
-if cp /tmp/simpbar-temp/simpbar-main/assets/icons/simpbar-welcome.svg ~/.local/share/simpbar/assets/icons/ 2>/dev/null; then
+if cp "$SRC_ROOT/assets/icons/simpbar-welcome.svg" ~/.local/share/simpbar/assets/icons/ 2>/dev/null; then
     ok "simpbar-welcome icon staged"
 else
     warn "simpbar-welcome.svg missing from the repo checkout (welcome pin falls back to theme icon)"
@@ -809,45 +847,58 @@ fi
 # archive is still around — the matugen section lower down installs it to
 # /usr/bin. It's a single file, not part of the source tree, so it needs its
 # own copy line here.
-if [ ! -f "/tmp/simpbar-temp/simpbar-main/simpbar-matugen" ]; then
-    rm -rf /tmp/simpbar-temp
-    die "Downloaded archive did not contain simpbar-matugen — layout may have changed upstream."
+if [ ! -f "$SRC_ROOT/simpbar-matugen" ]; then
+    cleanup_src
+    die "simpbar source is missing simpbar-matugen — is this a complete checkout/archive?"
 fi
-cp /tmp/simpbar-temp/simpbar-main/simpbar-matugen ~/.local/share/simpbar/simpbar-matugen
+cp "$SRC_ROOT/simpbar-matugen" ~/.local/share/simpbar/simpbar-matugen
+
+# matugen's canonical config + simpbar template are staged alongside the
+# source too. The runtime copies live in ~/.config/matugen, but a downloaded
+# archive is deleted long before matugen setup runs, so the later "config/
+# template missing" fallbacks must have a persistent source.
+mkdir -p ~/.local/share/simpbar/matugen
+for f in config.toml simpbar.json; do
+    if [ ! -f "$SRC_ROOT/matugen/$f" ]; then
+        cleanup_src
+        die "simpbar source is missing matugen/$f — is this a complete checkout/archive?"
+    fi
+    cp "$SRC_ROOT/matugen/$f" ~/.local/share/simpbar/matugen/
+done
 
 # The wallpaper engine and its login-time restore, same deal: single files at
 # the repo root, staged here while the archive still exists.
 for f in simpbar-wallpaper simpbar-restore-wallpaper; do
-    if [ ! -f "/tmp/simpbar-temp/simpbar-main/$f" ]; then
-        rm -rf /tmp/simpbar-temp
-        die "Downloaded archive did not contain $f — layout may have changed upstream."
+    if [ ! -f "$SRC_ROOT/$f" ]; then
+        cleanup_src
+        die "simpbar source is missing $f — is this a complete checkout/archive?"
     fi
-    cp "/tmp/simpbar-temp/simpbar-main/$f" ~/.local/share/simpbar/
+    cp "$SRC_ROOT/$f" ~/.local/share/simpbar/
 done
 
 # The app drawer's QML and its toggle script. Staged under ~/.local/share/simpbar
-# (NOT /tmp/simpbar-temp, which is deleted on the next line, and NOT ~/.config,
-# because the drawer needs quickshell, which isn't installed until Step 4).
-if [ ! -d "/tmp/simpbar-temp/simpbar-main/quickshell/appdrawer" ]; then
-    rm -rf /tmp/simpbar-temp
-    die "Downloaded archive did not contain quickshell/appdrawer/ — layout may have changed upstream."
+# (NOT the source archive, which may be deleted below, and NOT ~/.config,
+# because the drawer needs quickshell, which isn't installed until Step 6).
+if [ ! -d "$SRC_ROOT/quickshell/appdrawer" ]; then
+    cleanup_src
+    die "simpbar source is missing quickshell/appdrawer/ — is this a complete checkout/archive?"
 fi
 rm -rf ~/.local/share/simpbar/appdrawer
-cp -r /tmp/simpbar-temp/simpbar-main/quickshell/appdrawer ~/.local/share/simpbar/appdrawer
+cp -r "$SRC_ROOT/quickshell/appdrawer" ~/.local/share/simpbar/appdrawer
 
-if [ ! -f "/tmp/simpbar-temp/simpbar-main/appdrawer" ]; then
-    rm -rf /tmp/simpbar-temp
-    die "Downloaded archive did not contain the appdrawer script — layout may have changed upstream."
+if [ ! -f "$SRC_ROOT/appdrawer" ]; then
+    cleanup_src
+    die "simpbar source is missing the appdrawer script — is this a complete checkout/archive?"
 fi
-cp /tmp/simpbar-temp/simpbar-main/appdrawer ~/.local/share/simpbar/appdrawer-bin
+cp "$SRC_ROOT/appdrawer" ~/.local/share/simpbar/appdrawer-bin
 
-if [ ! -f "/tmp/simpbar-temp/simpbar-main/appdrawer.desktop" ]; then
-    rm -rf /tmp/simpbar-temp
-    die "Downloaded archive did not contain appdrawer.desktop — layout may have changed upstream."
+if [ ! -f "$SRC_ROOT/appdrawer.desktop" ]; then
+    cleanup_src
+    die "simpbar source is missing appdrawer.desktop — is this a complete checkout/archive?"
 fi
-cp /tmp/simpbar-temp/simpbar-main/appdrawer.desktop ~/.local/share/simpbar/appdrawer.desktop
+cp "$SRC_ROOT/appdrawer.desktop" ~/.local/share/simpbar/appdrawer.desktop
 
-rm -rf /tmp/simpbar-temp
+cleanup_src
 
 # ── Step 5: set up Chaotic-AUR ─────────────────────────────────────
 step "Setting up ${REPO_NAME}"
@@ -926,7 +977,7 @@ fi
 # simpbar's build/runtime deps (Wayland client + layer-shell, FreeType glyph
 # rendering, gdk-pixbuf for tray icon-name decode, and the mpris source it
 # shells out to) — all official-repo, no AUR needed. Zig itself is handled by
-# ensure_zig_016 below, which pins the 0.16 API this tree builds against
+# ensure_zig_017_1 below, which pins the 0.17 API this tree builds against
 # instead of trusting whatever version the distro currently ships. pacman-contrib
 # (checkupdates) and wireplumber (wpctl) were already here for other
 # reasons but simpbar's pacman-update-count and volume widgets need them too.
@@ -1139,15 +1190,15 @@ fi
 run_spinner "Refreshing font cache" fc-cache -f \
     || warn "Could not refresh the font cache — run 'fc-cache -f' manually if icons look missing"
 
-# The source tree targets Zig 0.16 (build.zig.zon's minimum_zig_version).
-# Do not trust the distro's current package: it may be a different API level
-# and lack std.fmt.bufPrintZ, which this tree and its wayland scanner still
-# use, while older ones lack other 0.16 APIs. Use a cached/system 0.16.0 when
-# present, otherwise fetch the official 0.16.0 tarball into the user's
-# simpbar data dir and put it first on PATH for both build steps. Pin the
-# exact release: a 0.16.0-dev snapshot can predate bufPrintZ being restored.
-ensure_zig_016() {
-    local want="0.16.0"
+# The source tree targets Zig 0.17.1 (build.zig.zon's minimum_zig_version).
+# Do not trust the distro's current package: an older 0.17 snapshot may lack
+# APIs this tree and its wayland scanner use, and distro packages can lag a
+# release by months. Use a cached/system 0.17.1 when present, otherwise fetch
+# the official 0.17.1 tarball into the user's simpbar data dir and put it
+# first on PATH for both build steps. Pin the exact release rather than
+# tracking 0.17.x-dev: a dev snapshot can move the stdlib out from under us.
+ensure_zig_017_1() {
+    local want="0.17.1"
     local zigdir="$HOME/.local/share/simpbar/zig-$want"
     local parent="$HOME/.local/share/simpbar"
     local arch url tarball extracted
@@ -1166,14 +1217,14 @@ ensure_zig_016() {
             | sed -n 's/^[[:space:]]*\.std_dir = "\(.*\)",$/\1/p' \
             | head -n1) || system_std=""
         # Version alone is not enough: a broken/partial install can report
-        # 0.16.0 while its stdlib no longer has the API this tree needs.
+        # 0.17.1 while its stdlib is missing the API this tree needs.
         if [ "$system_version" = "$want" ] \
            && [ -n "$system_std" ] \
-           && grep -q 'pub fn bufPrintZ' "$system_std/fmt.zig" 2>/dev/null; then
+           && grep -q 'pub fn printSentinel' "$system_std/mem.zig" 2>/dev/null; then
             ok "Using system Zig $system_version"
             return 0
         fi
-        warn "System Zig is ${system_version:-unknown} without the 0.16 std.fmt API; installing pinned Zig $want for the build"
+        warn "System Zig is ${system_version:-unknown} without the 0.17 std API; installing pinned Zig $want for the build"
     fi
 
     case "$(uname -m)" in
@@ -1210,7 +1261,7 @@ ensure_zig_016() {
     ok "Using pinned Zig $("$zigdir/zig" version) from $zigdir"
 }
 
-ensure_zig_016
+ensure_zig_017_1
 
 # Optional CPU floor for the two builds below. Leave unset for Zig's normal
 # native target, which already uses every instruction the build machine
@@ -1243,7 +1294,7 @@ build_simpbar_shell() {
 
 # Build simpbar (the bar) and simpbar-welcome (the GTK4 + libadwaita
 # companion app) from the source placed in ~/.local/share/simpbar/simpbar
-# back in Step 2, now that zig/freetype2/gdk-pixbuf2/wayland-protocols/gtk4/
+# back in Step 4, now that zig/freetype2/gdk-pixbuf2/wayland-protocols/gtk4/
 # libadwaita are actually installed. build.zig defines both as executables
 # under the default install step, so this one invocation builds both. A
 # release build (not the plain debug build simpbar's own dev workflow
@@ -1460,21 +1511,26 @@ if [ "$INSTALL_MATUGEN" -eq 1 ]; then
                 ok "migrated Steam skin paths in matugen config to ~/.local/share/Steam"
             fi
         else
-            warn "matugen config missing — copying from repo's full config"
-            cp "/tmp/simpbar-temp/simpbar-main/matugen/config.toml" ~/.config/matugen/config.toml 2>/dev/null || true
-            ok "matugen config placed in ~/.config/matugen/config.toml"
+            if cp ~/.local/share/simpbar/matugen/config.toml ~/.config/matugen/config.toml 2>/dev/null; then
+                ok "matugen config placed in ~/.config/matugen/config.toml"
+            else
+                warn "Could not place matugen config — copy ~/.local/share/simpbar/matugen/config.toml to ~/.config/matugen/ manually"
+            fi
         fi
 
         # simpbar template is in repo; ensure it's present
         if [ ! -e ~/.config/matugen/templates/simpbar.json ]; then
-            cp "/tmp/simpbar-temp/simpbar-main/matugen/simpbar.json" ~/.config/matugen/templates/simpbar.json 2>/dev/null || true
-            ok "simpbar template placed in ~/.config/matugen/templates/simpbar.json"
+            if cp ~/.local/share/simpbar/matugen/simpbar.json ~/.config/matugen/templates/simpbar.json 2>/dev/null; then
+                ok "simpbar template placed in ~/.config/matugen/templates/simpbar.json"
+            else
+                warn "Could not place the simpbar matugen template — copy ~/.local/share/simpbar/matugen/simpbar.json to ~/.config/matugen/templates/ manually"
+            fi
         else
             warn "~/.config/matugen/templates/simpbar.json already exists — leaving your existing template alone"
         fi
 
         # The helper normally comes from the downloaded archive (staged
-        # beside the simpbar source in Step 2). Fall back to an embedded copy
+        # beside the simpbar source in Step 4). Fall back to an embedded copy
         # if that ever didn't happen (e.g. this script run from an older
         # Installed from the repo copy rather than an inline heredoc. A second,
         # drifting copy of this script is exactly how it ended up disagreeing
@@ -2110,7 +2166,7 @@ run_spinner "Updating the full system (pacman -Syu)" sudo pacman -Syu --noconfir
 # ── Step 9: done ────────────────────────────────────────────────────
 step "Done"
 ok "Full system updated (pacman -Syu)"
-ok "Zig 0.16.0 build tool ready"
+ok "Zig 0.17.1 build tool ready"
 ok "freetype2, gdk-pixbuf2, wayland, wayland-protocols, playerctl, mate-polkit, swaybg, JetBrainsMono Nerd Font, Noto Fonts, Noto Emoji, ${TERMINAL_PKG}, fastfetch, neovim, swaync, rofi, flatpak, bazaar, nwg-look, pavucontrol, cava, pipewire, gnome-disk-utility, nwg-drawer, kdeconnect, brightnessctl, wlr-randr installed (pacman)"
 
 # gnome-keyring auto-unlock at login: two `optional` PAM lines (optional =

@@ -88,10 +88,10 @@ pub fn formatHz(v: f64, buf: []u8) []const u8 {
 
 pub const OutputCaps = struct {
     n_res: usize = 0,
-    res: [MAX_RES][16]u8 = [_][16]u8{[_]u8{0} ** 16} ** MAX_RES,
-    res_len: [MAX_RES]u8 = [_]u8{0} ** MAX_RES,
-    hz: [MAX_RES][MAX_HZ]f64 = [_][MAX_HZ]f64{[_]f64{0} ** MAX_HZ} ** MAX_RES,
-    hz_len: [MAX_RES]u8 = [_]u8{0} ** MAX_RES,
+    res: [MAX_RES][16]u8 = @splat(@as([16]u8, @splat(0))),
+    res_len: [MAX_RES]u8 = @splat(0),
+    hz: [MAX_RES][MAX_HZ]f64 = @splat(@as([MAX_HZ]f64, @splat(0))),
+    hz_len: [MAX_RES]u8 = @splat(0),
 
     pub fn resolution(self: *const OutputCaps, i: usize) []const u8 {
         if (i >= self.n_res) return "";
@@ -466,7 +466,7 @@ pub fn finalizeDrag(rects: []ArrangeRect, disabled: []const bool, moved_idx: usi
         for (rects, 0..) |*ri, i| {
             if (i < disabled.len and disabled[i]) continue;
             if (ri.w <= 0) continue;
-            for (rects[i + 1 ..], i + 1 ..) |*rj, j| {
+            for (rects[i + 1 ..], i + 1..) |*rj, j| {
                 if (j < disabled.len and disabled[j]) continue;
                 if (rj.w <= 0) continue;
                 if (!aabbOverlap(ri.*, rj.*)) continue;

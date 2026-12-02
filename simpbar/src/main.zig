@@ -1,4 +1,5 @@
 const std = @import("std");
+const fmtz = @import("fmtz");
 const builtin = @import("builtin");
 const posix = std.posix;
 
@@ -139,7 +140,7 @@ const LAUNCHER_ICON_SIZE: u32 = 16;
 const LAUNCHER_ICON_TEXT_GAP: i64 = 5;
 
 const LauncherIconCache = struct {
-    pixels: [LAUNCHER_ICON_SIZE * LAUNCHER_ICON_SIZE]u32 = [_]u32{0} ** (LAUNCHER_ICON_SIZE * LAUNCHER_ICON_SIZE),
+    pixels: [LAUNCHER_ICON_SIZE * LAUNCHER_ICON_SIZE]u32 = @splat(0),
     has_icon: bool = false,
     resolved: bool = false,
     /// Nerd Font codepoint for the distro logo (0 = not a distro-logo
@@ -157,31 +158,58 @@ const LauncherIconCache = struct {
 /// present in JetBrainsMonoNerdFont-Regular.ttf.
 const DISTRO_GLYPHS = std.StaticStringMap(u32).initComptime(.{
     .{ "cachyos", 0xF385 },
-    .{ "arch", 0xF303 }, .{ "archarm", 0xF303 }, .{ "archlinux", 0xF303 },
-    .{ "artix", 0xF31F }, .{ "endeavouros", 0xF322 }, .{ "garuda", 0xF337 },
-    .{ "manjaro", 0xF312 }, .{ "arcolinux", 0xF346 }, .{ "archcraft", 0xF345 },
-    .{ "crystal", 0xF348 }, .{ "xerolinux", 0xF34A }, .{ "biglinux", 0xF347 },
+    .{ "arch", 0xF303 },
+    .{ "archarm", 0xF303 },
+    .{ "archlinux", 0xF303 },
+    .{ "artix", 0xF31F },
+    .{ "endeavouros", 0xF322 },
+    .{ "garuda", 0xF337 },
+    .{ "manjaro", 0xF312 },
+    .{ "arcolinux", 0xF346 },
+    .{ "archcraft", 0xF345 },
+    .{ "crystal", 0xF348 },
+    .{ "xerolinux", 0xF34A },
+    .{ "biglinux", 0xF347 },
     // Featherlite is Arch-based with no Nerd Font glyph of its own, so it
     // wears the Arch logo (mirrored in quickshell/appdrawer/Distro.qml).
     .{ "featherlite", 0xF303 },
-    .{ "debian", 0xF306 }, .{ "ubuntu", 0xF31B }, .{ "pop", 0xF32A },
-    .{ "pop_os", 0xF32A }, .{ "linuxmint", 0xF30E }, .{ "zorin", 0xF32F },
-    .{ "elementary", 0xF309 }, .{ "kubuntu", 0xF333 }, .{ "kde_neon", 0xF331 },
-    .{ "neon", 0xF331 }, .{ "fedora", 0xF30A }, .{ "nobara", 0xF380 },
-    .{ "rhel", 0xF316 }, .{ "redhat", 0xF316 }, .{ "centos", 0xF304 },
-    .{ "rocky", 0xF32B }, .{ "almalinux", 0xF31D },
-    .{ "opensuse", 0xF314 }, .{ "tumbleweed", 0xF37D },
-    .{ "opensuse-tumbleweed", 0xF37D }, .{ "opensuse-leap", 0xF37E },
-    .{ "leap", 0xF37E }, .{ "nixos", 0xF313 }, .{ "gentoo", 0xF30D },
-    .{ "slackware", 0xF318 }, .{ "void", 0xF32E }, .{ "alpine", 0xF300 },
-    .{ "solus", 0xF32D }, .{ "mx", 0xF33F }, .{ "mxlinux", 0xF33F },
+    .{ "debian", 0xF306 },
+    .{ "ubuntu", 0xF31B },
+    .{ "pop", 0xF32A },
+    .{ "pop_os", 0xF32A },
+    .{ "linuxmint", 0xF30E },
+    .{ "zorin", 0xF32F },
+    .{ "elementary", 0xF309 },
+    .{ "kubuntu", 0xF333 },
+    .{ "kde_neon", 0xF331 },
+    .{ "neon", 0xF331 },
+    .{ "fedora", 0xF30A },
+    .{ "nobara", 0xF380 },
+    .{ "rhel", 0xF316 },
+    .{ "redhat", 0xF316 },
+    .{ "centos", 0xF304 },
+    .{ "rocky", 0xF32B },
+    .{ "almalinux", 0xF31D },
+    .{ "opensuse", 0xF314 },
+    .{ "tumbleweed", 0xF37D },
+    .{ "opensuse-tumbleweed", 0xF37D },
+    .{ "opensuse-leap", 0xF37E },
+    .{ "leap", 0xF37E },
+    .{ "nixos", 0xF313 },
+    .{ "gentoo", 0xF30D },
+    .{ "slackware", 0xF318 },
+    .{ "void", 0xF32E },
+    .{ "alpine", 0xF300 },
+    .{ "solus", 0xF32D },
+    .{ "mx", 0xF33F },
+    .{ "mxlinux", 0xF33F },
 });
 
 /// ID_LIKE family token -> codepoint, for distros with no direct entry.
 const DISTRO_FAMILY_GLYPHS = std.StaticStringMap(u32).initComptime(.{
-    .{ "arch", 0xF303 }, .{ "debian", 0xF306 }, .{ "ubuntu", 0xF31B },
-    .{ "fedora", 0xF30A }, .{ "rhel", 0xF316 }, .{ "centos", 0xF304 },
-    .{ "suse", 0xF314 }, .{ "opensuse", 0xF314 }, .{ "nixos", 0xF313 },
+    .{ "arch", 0xF303 },   .{ "debian", 0xF306 },    .{ "ubuntu", 0xF31B },
+    .{ "fedora", 0xF30A }, .{ "rhel", 0xF316 },      .{ "centos", 0xF304 },
+    .{ "suse", 0xF314 },   .{ "opensuse", 0xF314 },  .{ "nixos", 0xF313 },
     .{ "gentoo", 0xF30D }, .{ "slackware", 0xF318 }, .{ "void", 0xF32E },
     .{ "alpine", 0xF300 }, .{ "solus", 0xF32D },
 });
@@ -415,7 +443,7 @@ fn binaryOnPath(binary: []const u8) bool {
     var cbuf: [256]u8 = undefined;
     while (it.next()) |dir| {
         if (dir.len == 0) continue;
-        const full = std.fmt.bufPrintZ(&cbuf, "{s}/{s}", .{ dir, binary }) catch continue;
+        const full = fmtz.bufPrintZ(&cbuf, "{s}/{s}", .{ dir, binary }) catch continue;
         if (access(full.ptr, 1) == 0) return true; // X_OK
     }
     return false;
@@ -426,7 +454,7 @@ fn binaryOnPath(binary: []const u8) bool {
 fn readChoiceBinary(file: []const u8, buf: []u8) []const u8 {
     const home = getenv("HOME") orelse return "";
     var pbuf: [256]u8 = undefined;
-    const path = std.fmt.bufPrintZ(&pbuf, "{s}/.config/simpbar/{s}", .{ std.mem.sliceTo(home, 0), file }) catch return "";
+    const path = fmtz.bufPrintZ(&pbuf, "{s}/.config/simpbar/{s}", .{ std.mem.sliceTo(home, 0), file }) catch return "";
     const data = readFileAlloc(std.heap.page_allocator, path) catch return "";
     defer std.heap.page_allocator.free(data);
     const trimmed = std.mem.trim(u8, data, " \t\r\n");
@@ -516,11 +544,11 @@ fn decodeIconIntoPixels(icon_name: []const u8, dst: []u32) bool {
 /// kept (negative results cached too, so a missing icon doesn't retry
 /// theme lookup on every draw). Sized to the tracker cap; eviction is
 /// first-unused-slot — a full cache just means later arrivals keep labels.
-var tail_icons: [MAX_RUNNING_APPS]TailIconCache = [_]TailIconCache{.{}} ** MAX_RUNNING_APPS;
+var tail_icons: [MAX_RUNNING_APPS]TailIconCache = @splat(.{});
 const TailIconCache = struct {
     appid_buf: [64]u8 = undefined,
     appid_len: usize = 0,
-    pixels: [LAUNCHER_ICON_SIZE * LAUNCHER_ICON_SIZE]u32 = [_]u32{0} ** (LAUNCHER_ICON_SIZE * LAUNCHER_ICON_SIZE),
+    pixels: [LAUNCHER_ICON_SIZE * LAUNCHER_ICON_SIZE]u32 = @splat(0),
     has_icon: bool = false,
     resolved: bool = false,
 };
@@ -1909,8 +1937,8 @@ fn dropMatchesFile() bool {
 fn spawnMoveLauncher(from: usize, to: usize) bool {
     var from_buf: [8]u8 = undefined;
     var to_buf: [8]u8 = undefined;
-    const from_s = std.fmt.bufPrintZ(&from_buf, "{d}", .{from}) catch return false;
-    const to_s = std.fmt.bufPrintZ(&to_buf, "{d}", .{to}) catch return false;
+    const from_s = fmtz.bufPrintZ(&from_buf, "{d}", .{from}) catch return false;
+    const to_s = fmtz.bufPrintZ(&to_buf, "{d}", .{to}) catch return false;
     // argv[0] is the program name — env-style launches must repeat it
     // (an array starting at the flag makes env parse OUR flag as ITS
     // option and die 125, which is exactly what happened here).
@@ -1931,7 +1959,7 @@ fn spawnAndWait(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) bool {
         _ = std.c.execve(path, argv, std.c.environ);
         std.c._exit(127);
     }
-    const eintr: c_int = @intCast(@intFromEnum(std.posix.E.INTR));
+    const eintr: c_int = @intCast(@backingInt(std.posix.E.INTR));
     var status: c_int = 0;
     var i: usize = 0;
     while (i < 500) : (i += 1) {
@@ -2028,7 +2056,7 @@ const ClickRegions = struct {
     /// level across rebuilds — except when the list itself changes under a
     /// static pointer (workspace added/removed mid-hover), where the level
     /// briefly belongs to a neighbor. Settles within one fade; accepted.
-    hover: [MAX_CLICK_REGIONS]f32 = [_]f32{0} ** MAX_CLICK_REGIONS,
+    hover: [MAX_CLICK_REGIONS]f32 = @splat(0),
     /// Index into items of the region under the pointer, maintained by the
     /// pointer handlers. Null when the pointer is off every region.
     hovered: ?usize = null,
@@ -2570,15 +2598,15 @@ var matugen_json_path: [:0]const u8 = "";
 fn resolveConfigPaths() void {
     const home = std.mem.span(getenv("HOME") orelse "/root");
     var dir_buf: [480]u8 = undefined;
-    const dir = std.fmt.bufPrintZ(&dir_buf, "{s}/.config/simpbar", .{home}) catch return;
+    const dir = fmtz.bufPrintZ(&dir_buf, "{s}/.config/simpbar", .{home}) catch return;
     _ = posix.system.mkdir(dir.ptr, 0o755);
-    config_json_path = std.fmt.bufPrintZ(&config_json_path_buf, "{s}/config.json", .{dir}) catch "";
-    pidfile_path = std.fmt.bufPrintZ(&pidfile_path_buf, "{s}/simpbar.pid", .{dir}) catch "";
+    config_json_path = fmtz.bufPrintZ(&config_json_path_buf, "{s}/config.json", .{dir}) catch "";
+    pidfile_path = fmtz.bufPrintZ(&pidfile_path_buf, "{s}/simpbar.pid", .{dir}) catch "";
     // The matugen colors file lives under simpbar's own config dir (not
     // matugen's) so this bar only ever reads from under its own roof. The
     // post-hook in the shipped matugen template writes it here; simpbar
     // only ever reads it, matugen only ever writes it.
-    matugen_json_path = std.fmt.bufPrintZ(&matugen_path_buf, "{s}/matugen.json", .{dir}) catch "";
+    matugen_json_path = fmtz.bufPrintZ(&matugen_path_buf, "{s}/matugen.json", .{dir}) catch "";
 }
 
 /// Writes this process's PID to ~/.config/simpbar/simpbar.pid so the (future)
@@ -3012,7 +3040,7 @@ const TrayItem = struct {
     bus_name_len: usize = 0,
     path_buf: [64]u8 = undefined,
     path_len: usize = 0,
-    pixels: [TRAY_ICON_SIZE * TRAY_ICON_SIZE]u32 = [_]u32{0} ** (TRAY_ICON_SIZE * TRAY_ICON_SIZE),
+    pixels: [TRAY_ICON_SIZE * TRAY_ICON_SIZE]u32 = @splat(0),
     has_icon: bool = false,
     fail_count: u32 = 0,
 
@@ -3151,7 +3179,7 @@ fn fetchIconPixmap(c: *dbus.Connection, item: *TrayItem) !void {
 const Tray = struct {
     gpa: std.mem.Allocator,
     conn: ?dbus.Connection = null,
-    items: [MAX_TRAY_ITEMS]TrayItem = [_]TrayItem{.{}} ** MAX_TRAY_ITEMS,
+    items: [MAX_TRAY_ITEMS]TrayItem = @splat(.{}),
     item_count: usize = 0,
     refresh_index: usize = 0,
 
@@ -3533,7 +3561,7 @@ const PopupMenu = struct {
     vol_drag_moved: bool = false,
     /// Per-row hover fade level (0..1), eased on the scroll-timer tick like
     /// the bar's own hover anims. Indexed parallel to rows.
-    row_hover: [MAX_POPUP_ROWS]f32 = [_]f32{0} ** MAX_POPUP_ROWS,
+    row_hover: [MAX_POPUP_ROWS]f32 = @splat(0),
     /// Row under the pointer, maintained by the pointer handlers.
     hovered_row: ?usize = null,
 
@@ -3804,7 +3832,7 @@ const VolumeEntry = struct {
     }
 };
 
-var vol_entries: [VOL_MAX_ENTRIES]VolumeEntry = [_]VolumeEntry{.{}} ** VOL_MAX_ENTRIES;
+var vol_entries: [VOL_MAX_ENTRIES]VolumeEntry = @splat(.{});
 var vol_count: usize = 0;
 var vol_fetch_fd: posix.fd_t = -1;
 var vol_fetch_buf: [4096]u8 = undefined;
@@ -4139,7 +4167,7 @@ fn startVolumeListFetch() void {
         var sbuf: [160]u8 = undefined;
         const sink = pactlSinkArg(&sbuf) orelse std.c._exit(127);
         var cbuf: [512]u8 = undefined;
-        const cmd = std.fmt.bufPrintZ(&cbuf, "echo '[sink]'; pactl get-sink-volume {s} 2>/dev/null; pactl get-sink-mute {s} 2>/dev/null; echo '[source]'; pactl get-source-volume @DEFAULT_SOURCE@ 2>/dev/null; pactl get-source-mute @DEFAULT_SOURCE@ 2>/dev/null; pactl list sink-inputs 2>/dev/null", .{ sink, sink }) catch std.c._exit(127);
+        const cmd = fmtz.bufPrintZ(&cbuf, "echo '[sink]'; pactl get-sink-volume {s} 2>/dev/null; pactl get-sink-mute {s} 2>/dev/null; echo '[source]'; pactl get-source-volume @DEFAULT_SOURCE@ 2>/dev/null; pactl get-source-mute @DEFAULT_SOURCE@ 2>/dev/null; pactl list sink-inputs 2>/dev/null", .{ sink, sink }) catch std.c._exit(127);
         var argv = [_:null]?[*:0]const u8{ "sh", "-c", cmd.ptr, null };
         _ = std.c.execve("/bin/sh", &argv, std.c.environ);
         std.c._exit(127);
@@ -4227,7 +4255,7 @@ fn closeVolumeFetch() void {
 /// unusable: PipeWire/pactl down — callers keep any open popup untouched
 /// rather than blanking it).
 fn finishVolumeFetch() usize {
-    var tmp: [VOL_MAX_ENTRIES]VolumeEntry = [_]VolumeEntry{.{}} ** VOL_MAX_ENTRIES;
+    var tmp: [VOL_MAX_ENTRIES]VolumeEntry = @splat(.{});
     const n = parseVolumeList(vol_fetch_buf[0..vol_fetch_len], &tmp);
     closeVolumeFetch();
     if (n == 0) return 0;
@@ -4281,22 +4309,22 @@ fn spawnVolumeSet(entry_idx: usize, delta_pct: i8) void {
     if (e.id == -1) vol_osd_suppress_left = 100;
     const cmd = if (delta_pct == 0) blk: {
         if (e.id == -1) {
-            break :blk std.fmt.bufPrintZ(&buf, "pactl set-sink-mute {s} toggle", .{sink}) catch return;
+            break :blk fmtz.bufPrintZ(&buf, "pactl set-sink-mute {s} toggle", .{sink}) catch return;
         }
         if (e.id == -2) {
-            break :blk std.fmt.bufPrintZ(&buf, "pactl set-source-mute @DEFAULT_SOURCE@ toggle", .{}) catch return;
+            break :blk fmtz.bufPrintZ(&buf, "pactl set-source-mute @DEFAULT_SOURCE@ toggle", .{}) catch return;
         }
-        break :blk std.fmt.bufPrintZ(&buf, "pactl set-sink-input-mute {d} toggle", .{e.id}) catch return;
+        break :blk fmtz.bufPrintZ(&buf, "pactl set-sink-input-mute {d} toggle", .{e.id}) catch return;
     } else blk: {
         const step: u8 = @intCast(@abs(delta_pct));
         const sign: u8 = if (delta_pct > 0) '+' else '-';
         if (e.id == -1) {
-            break :blk std.fmt.bufPrintZ(&buf, "pactl set-sink-volume {s} {c}{d}%", .{ sink, sign, step }) catch return;
+            break :blk fmtz.bufPrintZ(&buf, "pactl set-sink-volume {s} {c}{d}%", .{ sink, sign, step }) catch return;
         }
         if (e.id == -2) {
-            break :blk std.fmt.bufPrintZ(&buf, "pactl set-source-volume @DEFAULT_SOURCE@ {c}{d}%", .{ sign, step }) catch return;
+            break :blk fmtz.bufPrintZ(&buf, "pactl set-source-volume @DEFAULT_SOURCE@ {c}{d}%", .{ sign, step }) catch return;
         }
-        break :blk std.fmt.bufPrintZ(&buf, "pactl set-sink-input-volume {d} {c}{d}%", .{ e.id, sign, step }) catch return;
+        break :blk fmtz.bufPrintZ(&buf, "pactl set-sink-input-volume {d} {c}{d}%", .{ e.id, sign, step }) catch return;
     };
     spawnDetached(cmd);
 }
@@ -4312,11 +4340,11 @@ fn spawnVolumeSetAbs(entry_idx: usize, pct: u8) void {
     // Same panel-echo suppression as the relative variant below.
     if (e.id == -1) vol_osd_suppress_left = 100;
     const cmd = if (e.id == -1) blk: {
-        break :blk std.fmt.bufPrintZ(&buf, "pactl set-sink-volume {s} {d}%", .{ sink, pct }) catch return;
+        break :blk fmtz.bufPrintZ(&buf, "pactl set-sink-volume {s} {d}%", .{ sink, pct }) catch return;
     } else if (e.id == -2) blk: {
-        break :blk std.fmt.bufPrintZ(&buf, "pactl set-source-volume @DEFAULT_SOURCE@ {d}%", .{pct}) catch return;
+        break :blk fmtz.bufPrintZ(&buf, "pactl set-source-volume @DEFAULT_SOURCE@ {d}%", .{pct}) catch return;
     } else blk: {
-        break :blk std.fmt.bufPrintZ(&buf, "pactl set-sink-input-volume {d} {d}%", .{ e.id, pct }) catch return;
+        break :blk fmtz.bufPrintZ(&buf, "pactl set-sink-input-volume {d} {d}%", .{ e.id, pct }) catch return;
     };
     spawnDetached(cmd);
 }
@@ -4346,7 +4374,7 @@ fn adjustMasterVolume(bar: *Bar, steps: i32) void {
     var buf: [128]u8 = undefined;
     var sbuf: [160]u8 = undefined;
     const sink = pactlSinkArg(&sbuf) orelse return;
-    const cmd = std.fmt.bufPrintZ(&buf, "pactl set-sink-volume {s} {c}{d}%", .{ sink, sign, step }) catch return;
+    const cmd = fmtz.bufPrintZ(&buf, "pactl set-sink-volume {s} {c}{d}%", .{ sink, sign, step }) catch return;
     spawnDetached(cmd);
     startVolumeFetch(bar.volume);
     showVolumeOSD(bar);
@@ -4740,13 +4768,13 @@ const Bar = struct {
     /// stream head heights in px, scattered on first paint/resize and
     /// advanced on the 60ms tick. ncols == 0 means uninitialized for the
     /// current width.
-    matrix_heads: [512]i16 = [_]i16{0} ** 512,
+    matrix_heads: [512]i16 = @splat(0),
     matrix_ncols: usize = 0,
     /// One-time-resolved rain charset for this bar's font (Nerd Font
     /// linux-distro logos where the font has them, else full blocks — an
     /// unresolved miss every frame would flicker and burn a FreeType load
     /// each time).
-    matrix_chars: [48]u32 = [_]u32{0} ** 48,
+    matrix_chars: [48]u32 = @splat(0),
     matrix_chars_len: usize = 0,
     matrix_charset_done: bool = false,
     /// Drawer island span: min/max x of last frame's drawn in-drawer cells.
@@ -4921,7 +4949,7 @@ fn autohideHide(bar: *Bar) void {
         region.destroy();
     } else |_| {}
     bar.click_regions.hovered = null;
-    bar.click_regions.hover = [_]f32{0} ** MAX_CLICK_REGIONS;
+    bar.click_regions.hover = @splat(0);
     bar.click_regions.clear();
     if (bar.popup != null) closePopup(bar);
     drawAndCommit(bar) catch |err| {
@@ -4963,12 +4991,13 @@ fn realMain() !void {
     logging.step("config loaded from {s}", .{config_json_path});
     icontheme.refreshConfiguredTheme();
 
-    // DebugAllocator does leak tracking and guard work on every allocation;
-    // keep it for Debug builds, but use libc's release allocator for the
-    // shipping builds. Both choices stay paired with every free below.
-    var gpa_state = std.heap.DebugAllocator(.{}){};
+    // SafeAllocator (Zig 0.17's replacement for DebugAllocator) does leak
+    // tracking and guard work on every allocation; keep it for Debug builds,
+    // but use libc's release allocator for the shipping builds. Both choices
+    // stay paired with every free below.
+    var gpa_state = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa_state.deinit();
-    const gpa: std.mem.Allocator = if (builtin.mode == .Debug)
+    const gpa: std.mem.Allocator = if (builtin.mode == .debug)
         gpa_state.allocator()
     else
         std.heap.c_allocator;
@@ -5326,7 +5355,7 @@ fn realMain() !void {
     startNetSsidFetch(&net_ssid);
 
     initCustomScripts();
-    var custom_script_timer_fds: [MAX_CUSTOM_SCRIPTS]posix.fd_t = [_]posix.fd_t{-1} ** MAX_CUSTOM_SCRIPTS;
+    var custom_script_timer_fds: [MAX_CUSTOM_SCRIPTS]posix.fd_t = @splat(-1);
     for (0..custom_script_count) |i| {
         custom_script_timer_fds[i] = createIntervalTimer(custom_script_intervals[i]) catch -1;
         if (custom_script_timer_fds[i] >= 0) startCustomScriptFetch(&custom_scripts[i], customScriptCommand(i));
@@ -6151,7 +6180,7 @@ const CavaState = struct {
     pending_fd: posix.fd_t = -1,
     read_buf: [512]u8 = undefined,
     read_len: usize = 0,
-    bars: [CAVA_BARS]u32 = [_]u32{0} ** CAVA_BARS,
+    bars: [CAVA_BARS]u32 = @splat(0),
     bar_count: usize = CAVA_BARS,
     has_data: bool = false,
     dead_since_tick: i64 = std.math.minInt(i64),
@@ -6356,7 +6385,7 @@ fn sampleCpu() void {
     const line = text[0..line_end];
     if (!std.mem.startsWith(u8, line, "cpu ")) return;
 
-    var fields: [10]u64 = [_]u64{0} ** 10;
+    var fields: [10]u64 = @splat(0);
     var count: usize = 0;
     var it = std.mem.tokenizeScalar(u8, line[4..], ' ');
     while (it.next()) |tok| {
@@ -6468,7 +6497,7 @@ fn sampleBattery() void {
     if (!battery_state.found) return;
 
     var cap_path_buf: [128]u8 = undefined;
-    const cap_path = std.fmt.bufPrintZ(&cap_path_buf, "{s}/capacity", .{battery_state.path()}) catch return;
+    const cap_path = fmtz.bufPrintZ(&cap_path_buf, "{s}/capacity", .{battery_state.path()}) catch return;
     var cap_text_buf: [16]u8 = undefined;
     if (readSmallFile(cap_path, &cap_text_buf)) |text| {
         const trimmed = std.mem.trim(u8, text, " \t\r\n");
@@ -6476,7 +6505,7 @@ fn sampleBattery() void {
     }
 
     var status_path_buf: [128]u8 = undefined;
-    const status_path = std.fmt.bufPrintZ(&status_path_buf, "{s}/status", .{battery_state.path()}) catch return;
+    const status_path = fmtz.bufPrintZ(&status_path_buf, "{s}/status", .{battery_state.path()}) catch return;
     var status_text_buf: [32]u8 = undefined;
     if (readSmallFile(status_path, &status_text_buf)) |text| {
         const trimmed = std.mem.trim(u8, text, " \t\r\n");
@@ -6530,7 +6559,7 @@ fn findCpuTempSensor() void {
         if (!std.mem.startsWith(u8, name, "hwmon")) continue;
 
         var name_path_buf: [96]u8 = undefined;
-        const name_path = std.fmt.bufPrintZ(&name_path_buf, "/sys/class/hwmon/{s}/name", .{name}) catch continue;
+        const name_path = fmtz.bufPrintZ(&name_path_buf, "/sys/class/hwmon/{s}/name", .{name}) catch continue;
         var driver_buf: [32]u8 = undefined;
         const driver_raw = readSmallFile(name_path, &driver_buf) orelse continue;
         const driver = std.mem.trim(u8, driver_raw, " \t\r\n");
@@ -6541,9 +6570,9 @@ fn findCpuTempSensor() void {
         var n: usize = 1;
         while (n <= 8) : (n += 1) {
             var input_path_buf: [96]u8 = undefined;
-            const input_path = std.fmt.bufPrintZ(&input_path_buf, "/sys/class/hwmon/{s}/temp{d}_input", .{ name, n }) catch break;
+            const input_path = fmtz.bufPrintZ(&input_path_buf, "/sys/class/hwmon/{s}/temp{d}_input", .{ name, n }) catch break;
             var label_path_buf: [96]u8 = undefined;
-            const label_path = std.fmt.bufPrintZ(&label_path_buf, "/sys/class/hwmon/{s}/temp{d}_label", .{ name, n }) catch break;
+            const label_path = fmtz.bufPrintZ(&label_path_buf, "/sys/class/hwmon/{s}/temp{d}_label", .{ name, n }) catch break;
             var label_buf: [32]u8 = undefined;
             const label_raw = readSmallFile(label_path, &label_buf);
 
@@ -6577,7 +6606,7 @@ fn sampleCpuTemp() void {
     if (!cpu_temp_state.scanned) findCpuTempSensor();
     if (!cpu_temp_state.found) return;
     var path_buf: [96:0]u8 = undefined;
-    const path_z = std.fmt.bufPrintZ(&path_buf, "{s}", .{cpu_temp_state.path()}) catch return;
+    const path_z = fmtz.bufPrintZ(&path_buf, "{s}", .{cpu_temp_state.path()}) catch return;
     var text_buf: [16]u8 = undefined;
     if (readSmallFile(path_z, &text_buf)) |text| {
         const trimmed = std.mem.trim(u8, text, " \t\r\n");
@@ -6618,7 +6647,7 @@ const Statvfs = extern struct {
 fn sampleDisk() void {
     const path = if (findRightEntry(.disk)) |e| (e.path orelse "/") else "/";
     var path_buf: [256]u8 = undefined;
-    const path_z = std.fmt.bufPrintZ(&path_buf, "{s}", .{path}) catch return;
+    const path_z = fmtz.bufPrintZ(&path_buf, "{s}", .{path}) catch return;
     var stat: Statvfs = undefined;
     if (libc_fs.statvfs(path_z.ptr, &stat) != 0) return;
     if (stat.f_blocks == 0) return;
@@ -6750,10 +6779,10 @@ fn parseSsid(raw: []const u8, buf: []u8) []const u8 {
 // every other module. bar_height is the one appearance field that still
 // needs a bar restart (see main()'s comment on that), not this.
 
-var custom_scripts: [MAX_CUSTOM_SCRIPTS]PolledCommand = [_]PolledCommand{.{}} ** MAX_CUSTOM_SCRIPTS;
+var custom_scripts: [MAX_CUSTOM_SCRIPTS]PolledCommand = @splat(.{});
 var custom_script_commands: [MAX_CUSTOM_SCRIPTS][256]u8 = undefined;
-var custom_script_command_lens: [MAX_CUSTOM_SCRIPTS]usize = [_]usize{0} ** MAX_CUSTOM_SCRIPTS;
-var custom_script_intervals: [MAX_CUSTOM_SCRIPTS]i64 = [_]i64{CUSTOM_SCRIPT_DEFAULT_INTERVAL_SECONDS} ** MAX_CUSTOM_SCRIPTS;
+var custom_script_command_lens: [MAX_CUSTOM_SCRIPTS]usize = @splat(0);
+var custom_script_intervals: [MAX_CUSTOM_SCRIPTS]i64 = @splat(CUSTOM_SCRIPT_DEFAULT_INTERVAL_SECONDS);
 var custom_script_count: usize = 0;
 
 fn customScriptCommand(index: usize) []const u8 {
@@ -6806,7 +6835,7 @@ fn startWeatherFetch(cmd: *PolledCommand) void {
 /// (pacman-contrib's checkupdates, Arch Linux). Writes into `buf` and
 /// returns a null-terminated view of it.
 fn systemUpdateCountShell(buf: []u8) [:0]const u8 {
-    return std.fmt.bufPrintZ(buf, "checkupdates | wc -l", .{}) catch "checkupdates | wc -l";
+    return fmtz.bufPrintZ(buf, "checkupdates | wc -l", .{}) catch "checkupdates | wc -l";
 }
 
 fn startPacmanFetch(cmd: *PolledCommand) void {
@@ -6830,7 +6859,7 @@ fn startVolumeFetch(cmd: *PolledCommand) void {
     // -m1 alone doesn't suffice: it stops after one matching LINE while -o
     // still prints every % on it (stereo pairs), so head -1 keeps exactly
     // the front-left figure the module shows.
-    const command = std.fmt.bufPrintZ(&cbuf, "pactl get-sink-volume {s} 2>/dev/null | grep -o '[0-9]*%' | head -1 | tr -d '%'; pactl get-sink-mute {s} 2>/dev/null | grep -q yes && echo MUTED", .{ sink, sink }) catch return;
+    const command = fmtz.bufPrintZ(&cbuf, "pactl get-sink-volume {s} 2>/dev/null | grep -o '[0-9]*%' | head -1 | tr -d '%'; pactl get-sink-mute {s} 2>/dev/null | grep -q yes && echo MUTED", .{ sink, sink }) catch return;
     var argv = [_:null]?[*:0]const u8{ "sh", "-c", command.ptr, null };
     cmd.startFetch("/bin/sh", &argv);
 }
@@ -7646,7 +7675,6 @@ fn drawMprisPill(pixels: [*]u32, buf_width: u32, buf_height: u32, font: *font_mo
     click_regions.add(@intCast(x0 - 2), @intCast(x0 + side + 2), .{ .mpris_control = .play_pause });
     return x0 + side;
 }
-
 
 /// Draws the left group as an ordered chain in config order — the waybar
 /// "modules-left" model where every left/center-capable module contributes
@@ -8985,8 +9013,8 @@ const MATRIX_DISTRO_CANDIDATES = blk: {
 /// font; FULL BLOCK below is the backstop.
 const MATRIX_KATAKANA_CANDIDATES = [_]u32{
     0x30A2, 0x30A4, 0x30A6, 0x30A8, 0x30AA, 0x30AB, 0x30AD, 0x30AF, 0x30B2,
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
-    0x2588,
+    '0',    '1',    '2',    '3',    '4',    '5',    '6',    '7',    '8',
+    '9',    0x2588,
 };
 
 /// Resolves the rain charset against this bar's font exactly once, per
@@ -10085,24 +10113,24 @@ fn pointerListener(_: *wl.Pointer, event: wl.Pointer.Event, router: *BarRouter) 
             if (steps == 0) return;
             switch (scroll_action.?) {
                 .step_workspace => {
-                // Direction, measured against the desktop's own binds rather
-                // than assumed: hyprland.lua binds mainMod+mouse_down/up to
-                // focus({workspace="e+1"/"e-1"}), and driving those exact
-                // binds with injected REL_WHEEL shows Hyprland reports the
-                // forward scroll as a NEGATIVE axis value (and back as
-                // positive) — the opposite of the wl_pointer.axis sign the
-                // protocol docs suggest. Injected-notch tests confirm this
-                // mapping lands on the same workspace the keyboard does, so
-                // the bar and the keybinds agree by measurement, not by
-                // reading the spec.
-                const direction: i32 = if (steps < 0) 1 else -1;
-                logging.step("axis: step_workspace {d} step(s) {s} (value {d:.2}, x {d}, accum left {d:.2})", .{
-                    @abs(steps), if (direction > 0) "next" else "prev", e.value.toDouble(), bar.pointer_x, bar.scroll_accum,
-                });
-                var n: usize = 0;
-                while (n < @as(usize, @intCast(@abs(steps)))) : (n += 1) {
-                    bar.workspaces.stepWorkspace(direction, barMonitorName(bar));
-                }
+                    // Direction, measured against the desktop's own binds rather
+                    // than assumed: hyprland.lua binds mainMod+mouse_down/up to
+                    // focus({workspace="e+1"/"e-1"}), and driving those exact
+                    // binds with injected REL_WHEEL shows Hyprland reports the
+                    // forward scroll as a NEGATIVE axis value (and back as
+                    // positive) — the opposite of the wl_pointer.axis sign the
+                    // protocol docs suggest. Injected-notch tests confirm this
+                    // mapping lands on the same workspace the keyboard does, so
+                    // the bar and the keybinds agree by measurement, not by
+                    // reading the spec.
+                    const direction: i32 = if (steps < 0) 1 else -1;
+                    logging.step("axis: step_workspace {d} step(s) {s} (value {d:.2}, x {d}, accum left {d:.2})", .{
+                        @abs(steps), if (direction > 0) "next" else "prev", e.value.toDouble(), bar.pointer_x, bar.scroll_accum,
+                    });
+                    var n: usize = 0;
+                    while (n < @as(usize, @intCast(@abs(steps)))) : (n += 1) {
+                        bar.workspaces.stepWorkspace(direction, barMonitorName(bar));
+                    }
                 },
                 .adjust_volume => {
                     // Negative axis is scroll-up (measured above), so up =
@@ -10911,7 +10939,7 @@ test "weather fx mapping and render" {
     }
     // Render smoke: rain lights pixels inside its rect and only there; the
     // none kind leaves the buffer untouched.
-    var buf: [40 * 200]u32 = [_]u32{0xFF101010} ** (40 * 200);
+    var buf: [40 * 200]u32 = @splat(0xFF101010);
     drawWeatherFx(&buf, 200, 40, 10, 190, 0, 0xE319, 7, 0xFF101010, 0xFF4AA8FF);
     var lit: usize = 0;
     var leaked: usize = 0;
@@ -10927,7 +10955,7 @@ test "weather fx mapping and render" {
     }
     try t.expect(lit > 5);
     try t.expectEqual(@as(usize, 0), leaked);
-    var buf2: [40 * 200]u32 = [_]u32{0xFF101010} ** (40 * 200);
+    var buf2: [40 * 200]u32 = @splat(0xFF101010);
     drawWeatherFx(&buf2, 200, 40, 10, 190, 0, 0x0041, 7, 0xFF101010, 0xFF4AA8FF);
     for (buf2) |px| try t.expectEqual(@as(u32, 0xFF101010), px);
 }
@@ -10969,13 +10997,13 @@ test "mpris progress styles" {
     current_config.appearance.module_pills = true;
     current_config.appearance.pill_borders = true;
     // Underline: pixels change only in the bottom dash band.
-    var u: [32 * 200]u32 = [_]u32{0xFF101010} ** (32 * 200);
+    var u: [32 * 200]u32 = @splat(0xFF101010);
     drawMprisProgress(&u, 200, 32, 10, 100, 0.5);
     var u_min: usize = 32;
     var u_max: usize = 0;
     var u_lit: usize = 0;
     // Bar fill: spans vertically through the pill interior, wider total.
-    var b: [32 * 200]u32 = [_]u32{0xFF101010} ** (32 * 200);
+    var b: [32 * 200]u32 = @splat(0xFF101010);
     drawMprisBarFill(&b, 200, 32, 6, 150, 0.5);
     var b_min: usize = 32;
     var b_max: usize = 0;
@@ -11002,9 +11030,9 @@ test "mpris progress styles" {
     try t.expect(b_lit > u_lit * 2);
     try t.expect(b_max - b_min > 12);
     // Null/zero fractions draw nothing in either style.
-    var n1: [32 * 200]u32 = [_]u32{0xFF101010} ** (32 * 200);
+    var n1: [32 * 200]u32 = @splat(0xFF101010);
     drawMprisProgress(&n1, 200, 32, 10, 100, null);
-    var n2: [32 * 200]u32 = [_]u32{0xFF101010} ** (32 * 200);
+    var n2: [32 * 200]u32 = @splat(0xFF101010);
     drawMprisBarFill(&n2, 200, 32, 6, 150, 0.0);
     for (n1) |px| try t.expectEqual(@as(u32, 0xFF101010), px);
     for (n2) |px| try t.expectEqual(@as(u32, 0xFF101010), px);
@@ -11019,7 +11047,7 @@ test "urgent pill lights amber" {
     current_config.appearance.pill_borders = true;
     current_config.appearance.module_border_width = 1;
     // Full strength paints wash + dash; zero strength is a no-op.
-    var lit: [32 * 200]u32 = [_]u32{0xFF101010} ** (32 * 200);
+    var lit: [32 * 200]u32 = @splat(0xFF101010);
     drawUrgentPill(&lit, 200, 32, 50, 110, 1.0);
     var n_lit: usize = 0;
     var amber: usize = 0;
@@ -11034,14 +11062,14 @@ test "urgent pill lights amber" {
     }
     try t.expect(n_lit > 50);
     try t.expect(amber > n_lit / 2);
-    var dark: [32 * 200]u32 = [_]u32{0xFF101010} ** (32 * 200);
+    var dark: [32 * 200]u32 = @splat(0xFF101010);
     drawUrgentPill(&dark, 200, 32, 50, 110, 0.0);
     for (dark) |px| try t.expectEqual(@as(u32, 0xFF101010), px);
 }
 
 test "big icon layout covers ink" {
     const t = std.testing;
-    var pxbuf: [32]u8 = [_]u8{0} ** 32;
+    var pxbuf: [32]u8 = @splat(0);
     // Overhanging bitmap (21px ink on a 13px advance, bearing -4): the cell
     // must span the ink [-4, 17), not the advance — advance-only measuring
     // is what clipped the old layout pill's ring through the glyph.
@@ -11076,7 +11104,7 @@ test "volume list parses pactl" {
     current_config.appearance.volume_sink = "we'ird";
     try t.expect(pactlSinkArg(&abuf) == null);
     current_config.appearance.volume_sink = "";
-    var out: [VOL_MAX_ENTRIES]VolumeEntry = [_]VolumeEntry{.{}} ** VOL_MAX_ENTRIES;
+    var out: [VOL_MAX_ENTRIES]VolumeEntry = @splat(.{});
     // Master + muted app + unnamed stream + boosted (>100%) level.
     const sample =
         \\Volume: front-left: 42598 /  65% / -11.22 dB,   front-right: 42598 /  65% / -11.22 dB
@@ -11111,7 +11139,7 @@ test "volume list parses pactl" {
     try t.expectEqual(@as(u8, 100), out[2].vol_pct);
     try t.expectEqual(@as(u8, 122), out[3].vol_pct);
     // Sink + source master pairs land at 0/1 with apps after them.
-    var outm: [VOL_MAX_ENTRIES]VolumeEntry = [_]VolumeEntry{.{}} ** VOL_MAX_ENTRIES;
+    var outm: [VOL_MAX_ENTRIES]VolumeEntry = @splat(.{});
     const samplem =
         \\[sink]
         \\Volume: front-left: 42598 /  65% / -11.22 dB
@@ -11133,7 +11161,7 @@ test "volume list parses pactl" {
     try t.expect(outm[1].muted);
     try t.expectEqualStrings("Firefox", outm[2].name());
     // No sink master volume: unusable, keep the old list.
-    var out2: [VOL_MAX_ENTRIES]VolumeEntry = [_]VolumeEntry{.{}} ** VOL_MAX_ENTRIES;
+    var out2: [VOL_MAX_ENTRIES]VolumeEntry = @splat(.{});
     try t.expectEqual(@as(usize, 0), parseVolumeList("Mute: no\nSink Input #6\n\tMute: no\n", &out2));
     // Garbage: unusable too.
     try t.expectEqual(@as(usize, 0), parseVolumeList("hello\nworld\n", &out2));
@@ -11598,7 +11626,7 @@ test "hyprland workspace entries carry their monitor" {
 test "monitor name copy truncates without leaking capture" {
     const t = std.testing;
     var ws = Workspace{ .id = 1, .active = false };
-    const long = "DP-1" ++ "0123456789" ** 6; // 64 chars > MONITOR_NAME_MAX
+    const long = "DP-1" ++ "012345678901234567890123456789012345678901234567890123456789"; // 64 chars > MONITOR_NAME_MAX
     ws.setMonitor(long);
     try t.expectEqual(@as(usize, MONITOR_NAME_MAX), ws.monitorName().len);
     // Re-set to the same name (already at the cap → same truncated string)

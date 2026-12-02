@@ -161,9 +161,9 @@ fn qualify(kind: Kind, root: []const u8, name: []const u8) bool {
             const idx = join3(&pbuf, root, name, "index.theme") orelse return false;
             if (!fileExists(idx)) return false;
             const subdirs = [_][]const u8{
-                "scalable", "symbolic", "apps", "places", "devices", "mimetypes",
-                "16x16",  "22x22",  "24x24",  "32x32",  "48x48",  "64x64",
-                "128x128", "256x256",
+                "scalable", "symbolic", "apps",  "places", "devices", "mimetypes",
+                "16x16",    "22x22",    "24x24", "32x32",  "48x48",   "64x64",
+                "128x128",  "256x256",
             };
             for (subdirs) |s| {
                 const p = join3(&pbuf, root, name, s) orelse continue;

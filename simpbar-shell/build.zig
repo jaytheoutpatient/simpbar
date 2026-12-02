@@ -52,14 +52,25 @@ pub fn build(b: *Build) !void {
         .link_libc = true,
     });
 
+    // Zig 0.17 refuses to share one source file between two modules, so the
+    // bufPrintZ shim is its own module (shared with the bar's source tree).
+    const fmtz_mod = b.createModule(.{
+        .root_source_file = b.path("../simpbar/src/fmtz.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+
     const widgets_mod = b.createModule(.{
         .root_source_file = b.path("src/widgets.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
     });
+    logging_mod.addImport("fmtz", fmtz_mod);
     widgets_mod.addImport("font", font_mod);
     widgets_mod.addImport("logging", logging_mod);
+    widgets_mod.addImport("fmtz", fmtz_mod);
 
     // Album-art decode for the media card: same gdk-pixbuf shim the bar
     // compiles for tray icons, referenced out of ../simpbar/src like the
@@ -110,6 +121,7 @@ pub fn build(b: *Build) !void {
     exe_mod.addImport("wayland", wayland_mod);
     exe_mod.addImport("font", font_mod);
     exe_mod.addImport("logging", logging_mod);
+    exe_mod.addImport("fmtz", fmtz_mod);
     exe_mod.addImport("widgets", widgets_mod);
     exe_mod.addImport("overview", overview_mod);
     // No EGL/GL stack: everything renders CPU-side into wl_shm ARGB buffers,
@@ -120,19 +132,21 @@ pub fn build(b: *Build) !void {
     // Sticky-note typing decodes the compositor's keymap through xkb; the
     // bar links the same library for its input handling.
     exe_mod.linkSystemLibrary("xkbcommon", .{});
-    // Same translate-c workaround as the bar: gdk-pixbuf.h itself is only
-    // ever included from gdkpixbuf_shim.c, compiled by a real C compiler;
-    // art.zig @cImports the shim's plain-C header.
+    // Same C-shim arrangement as the bar: gdk-pixbuf.h itself is only ever
+    // included from gdkpixbuf_shim.c, compiled by a real C compiler;
+    // art.zig declares the shim's few symbols as plain externs (Zig 0.17
+    // removed @cImport).
     exe_mod.addIncludePath(b.path("../simpbar/src"));
     exe_mod.addCSourceFile(.{ .file = b.path("../simpbar/src/gdkpixbuf_shim.c"), .flags = &.{} });
+    // Shared FreeType wrapper (font.zig imports it; Zig 0.17 has no @cImport).
+    exe_mod.addCSourceFile(.{ .file = b.path("../simpbar/src/font_shim.c"), .flags = &.{} });
 
     const exe = b.addExecutable(.{
         .name = "simpbar-shell",
         .root_module = exe_mod,
     });
-    // Same toolchain pins as the bar (../simpbar/build.zig): Zig 0.16's
-    // Debug defaults fall over on this project, and ReleaseFast's LLVM/LLD
-    // defaults are what we want in every optimize mode anyway.
+    // Same toolchain pins as the bar (../simpbar/build.zig): use LLVM + LLD
+    // in every optimize mode so Debug matches the shipped ReleaseFast build.
     exe.use_llvm = true;
     exe.use_lld = true;
 

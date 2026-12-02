@@ -23,6 +23,7 @@
 // hypr_pages.hexToRgba.
 
 const std = @import("std");
+const fmtz = @import("fmtz");
 const gtk = @import("welcome_gtk.zig");
 const hg = @import("hypr_gtk.zig");
 const hp = @import("hypr_pages.zig");
@@ -612,7 +613,7 @@ fn openRuleDialog(parent: *anyopaque, rp: *const RulePage, line: usize) void {
 
     g_dlg = .{ .kind = .pair, .doc = rp.doc, .key = rp.key, .line = line, .spec = rp.spec, .nfields = rp.spec.len };
 
-    var vals = [_][]const u8{""} ** MAX_DFIELDS;
+    var vals: [MAX_DFIELDS][]const u8 = @splat("");
     var extras_n: usize = 0;
     var it = std.mem.splitScalar(u8, kv.value, ',');
     while (it.next()) |raw| {
@@ -777,7 +778,6 @@ fn findMonitorRuleLine(name: []const u8) ?usize {
 /// Geometry keys rewritten from detection (see desk.composeMangoRule).
 /// Everything else on the line is preserved verbatim — except refresh,
 /// kept from the old line only when detection has nothing newer to say.
-
 fn onMonitorsDetectClicked(_: *gtk.GtkButton, _: ?*anyopaque) callconv(.c) void {
     if (desk.detectMango() == 0) return;
     refreshMangoCaps();
@@ -802,7 +802,7 @@ fn onMonitorsDetectClicked(_: *gtk.GtkButton, _: ?*anyopaque) callconv(.c) void 
 
 fn refreshMangoCaps() void {
     g_mango_caps_n = 0;
-    const out = hypr.captureOutput(&.{ "wlr-randr" }, 3000) orelse return;
+    const out = hypr.captureOutput(&.{"wlr-randr"}, 3000) orelse return;
     defer gpa.free(out);
     g_mango_caps_n = mon.parseWlrRandrCaps(out, &g_mango_caps);
 }
@@ -964,7 +964,7 @@ fn onMangoCanvasDraw(_: *hg.GtkDrawingArea, cr: *hg.CairoT, w: c_int, h: c_int, 
         hg.cairo_set_font_size(cr, 13);
         hg.cairo_move_to(cr, 16, 24);
         var msg: [128:0]u8 = undefined;
-        const s = std.fmt.bufPrintZ(&msg, "No monitor rules — Add one or hit Auto-detect.", .{}) catch "No monitors.";
+        const s = fmtz.bufPrintZ(&msg, "No monitor rules — Add one or hit Auto-detect.", .{}) catch "No monitors.";
         hg.cairo_show_text(cr, s.ptr);
         return;
     }
@@ -1000,7 +1000,7 @@ fn onMangoCanvasDraw(_: *hg.GtkDrawingArea, cr: *hg.CairoT, w: c_int, h: c_int, 
         var nbuf: [64]u8 = undefined;
         const nm = mangoRuleName(line_idxs[i], &nbuf);
         var lbuf: [72:0]u8 = undefined;
-        const zs = std.fmt.bufPrintZ(&lbuf, "{s}", .{if (nm.len != 0) nm else "???"}) catch "?";
+        const zs = fmtz.bufPrintZ(&lbuf, "{s}", .{if (nm.len != 0) nm else "???"}) catch "?";
         hg.cairo_show_text(cr, zs.ptr);
     }
 }
@@ -1137,7 +1137,7 @@ fn onMangoDragEnd(_: *hg.GtkGestureDrag, _: f64, _: f64, _: ?*anyopaque) callcon
     const m = mangoMonitorLines(&line_idxs);
     var rects: [8]mon.ArrangeRect = undefined;
     const n = mangoRects(&rects, line_idxs[0..m]);
-    const dis = [_]bool{false} ** 8;
+    const dis: [8]bool = @splat(false);
     mon.finalizeDrag(rects[0..n], dis[0..n], moved);
     writeMangoPositions(rects[0..n], line_idxs[0..m]);
     rebuildRuleList(&g_rp_monitors);
@@ -1150,7 +1150,7 @@ fn onMangoArrangeClicked(_: *gtk.GtkButton, _: ?*anyopaque) callconv(.c) void {
     var rects: [8]mon.ArrangeRect = undefined;
     const n = mangoRects(&rects, line_idxs[0..m]);
     if (n == 0) return;
-    const dis = [_]bool{false} ** 8;
+    const dis: [8]bool = @splat(false);
     mon.arrangeSideBySide(rects[0..n], dis[0..n]);
     writeMangoPositions(rects[0..n], line_idxs[0..m]);
     rebuildRuleList(&g_rp_monitors);
@@ -1163,7 +1163,7 @@ fn onMangoAlignTopsClicked(_: *gtk.GtkButton, _: ?*anyopaque) callconv(.c) void 
     var rects: [8]mon.ArrangeRect = undefined;
     const n = mangoRects(&rects, line_idxs[0..m]);
     if (n == 0) return;
-    const dis = [_]bool{false} ** 8;
+    const dis: [8]bool = @splat(false);
     mon.alignTops(rects[0..n], dis[0..n]);
     var mn_y: i32 = std.math.maxInt(i32);
     for (rects[0..n]) |r| mn_y = @min(mn_y, r.y);

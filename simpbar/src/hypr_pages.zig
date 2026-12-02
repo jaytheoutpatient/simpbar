@@ -21,6 +21,7 @@
 //     dangle.
 
 const std = @import("std");
+const fmtz = @import("fmtz");
 const gtk = @import("welcome_gtk.zig");
 const hg = @import("hypr_gtk.zig");
 const hypr = @import("hyprland.zig");
@@ -50,7 +51,7 @@ pub fn zCopy(s: []const u8, buf: []u8) [*:0]const u8 {
 
 /// bufPrintZ wrapper returning a zero-terminated pointer ("" on overflow).
 pub fn fmtZ(buf: []u8, comptime fmt: []const u8, args: anytype) [*:0]const u8 {
-    const s = std.fmt.bufPrintZ(buf, fmt, args) catch return "";
+    const s = fmtz.bufPrintZ(buf, fmt, args) catch return "";
     return s.ptr;
 }
 
@@ -190,11 +191,11 @@ fn onLayoutChanged(row: *gtk.AdwComboRow, _: *gtk.GParamSpec, user_data: ?*anyop
 /// std.meta.intToEnum was removed in Zig 0.16; range-checked replacement.
 fn enumFromIntSafe(comptime T: type, v: anytype) ?T {
     const Info = @typeInfo(T).@"enum";
-    const last_name = Info.fields[Info.fields.len - 1].name;
-    const max_value: i128 = @intFromEnum(@field(T, last_name));
+    const last_name = Info.field_names[Info.field_names.len - 1];
+    const max_value: i128 = @backingInt(@field(T, last_name));
     const value: i128 = @intCast(v);
     if (value < 0 or value > max_value) return null;
-    return @enumFromInt(@as(Info.tag_type, @intCast(value)));
+    return @fromBackingInt(@intCast(@as(Info.tag_type, @intCast(value))));
 }
 
 const LAYOUT_LABELS = [_][*:0]const u8{ "Master", "Dwindle", "Scrolling" };
@@ -581,7 +582,7 @@ pub fn buildGeneralPage() *gtk.GtkBox {
     addSpinRow(general_group, "Inner Gap (px)", 0, 64, 1, @floatFromInt(hypr.state.general.gaps_in), @ptrCast(&onIntChanged), @ptrCast(&hypr.state.general.gaps_in));
     addSpinRow(general_group, "Outer Gap (px)", 0, 64, 1, @floatFromInt(hypr.state.general.gaps_out), @ptrCast(&onIntChanged), @ptrCast(&hypr.state.general.gaps_out));
     addSpinRow(general_group, "Border Size (px)", 0, 16, 1, @floatFromInt(hypr.state.general.border_size), @ptrCast(&onIntChanged), @ptrCast(&hypr.state.general.border_size));
-    addComboRow(general_group, "Layout", &LAYOUT_LABELS, @intFromEnum(hypr.state.general.layout), @ptrCast(&onLayoutChanged), @ptrCast(&hypr.state.general.layout));
+    addComboRow(general_group, "Layout", &LAYOUT_LABELS, @backingInt(hypr.state.general.layout), @ptrCast(&onLayoutChanged), @ptrCast(&hypr.state.general.layout));
     addSwitchRow(general_group, "Allow Tearing", "Permit tearing (no vsync) where the window chooses to.", hypr.state.general.allow_tearing, @ptrCast(&onBoolChanged), @ptrCast(&hypr.state.general.allow_tearing));
     gtk.gtk_box_append(outer, @ptrCast(general_group));
 
@@ -879,7 +880,7 @@ fn onMonCanvasDraw(_: *hg.GtkDrawingArea, cr: *hg.CairoT, w: c_int, h: c_int, _:
         hg.cairo_set_font_size(cr, 13);
         hg.cairo_move_to(cr, 16, 24);
         var msg: [128:0]u8 = undefined;
-        const s = std.fmt.bufPrintZ(&msg, "No monitors — Add one or hit Auto-detect.", .{}) catch "No monitors.";
+        const s = fmtz.bufPrintZ(&msg, "No monitors — Add one or hit Auto-detect.", .{}) catch "No monitors.";
         hg.cairo_show_text(cr, s.ptr);
         return;
     }
@@ -920,7 +921,7 @@ fn onMonCanvasDraw(_: *hg.GtkDrawingArea, cr: *hg.CairoT, w: c_int, h: c_int, _:
         var lbuf: [72:0]u8 = undefined;
         const m = &hypr.state.monitors[i];
         const lbl = if (m.output.len != 0) m.output.slice() else "???";
-        const zs = std.fmt.bufPrintZ(&lbuf, "{s}", .{lbl}) catch "?";
+        const zs = fmtz.bufPrintZ(&lbuf, "{s}", .{lbl}) catch "?";
         hg.cairo_show_text(cr, zs.ptr);
     }
 }
@@ -1261,7 +1262,7 @@ pub fn buildMonitorsPage() *gtk.GtkBox {
     gtk.gtk_box_append(outer, @ptrCast(g_mon_canvas.?));
 
     const click = hg.gtk_gesture_click_new();
-    _ = gtk.g_signal_connect_data(@ptrCast(click), "pressed", @ptrCast(&onMonCanvasPressed), g_mon_canvas.? , null, 0);
+    _ = gtk.g_signal_connect_data(@ptrCast(click), "pressed", @ptrCast(&onMonCanvasPressed), g_mon_canvas.?, null, 0);
     gtk.gtk_widget_add_controller(@ptrCast(g_mon_canvas.?), @ptrCast(click));
 
     const drag = hg.gtk_gesture_drag_new();
@@ -1340,7 +1341,7 @@ fn openCurveDialog(parent: *anyopaque, idx: usize) void {
     const content = newDialogBox();
     const group = gtk.adw_preferences_group_new();
     addTextRow(group, "Name", &c.name, 160);
-    addComboRow(group, "Type", &CURVE_TYPE_LABELS, @intFromEnum(c.ctype), @ptrCast(&onCurveTypeChanged), @ptrCast(c));
+    addComboRow(group, "Type", &CURVE_TYPE_LABELS, @backingInt(c.ctype), @ptrCast(&onCurveTypeChanged), @ptrCast(c));
 
     const bezier_group = gtk.adw_preferences_group_new();
     gtk.adw_preferences_group_set_title(bezier_group, "Bezier");
@@ -1493,9 +1494,9 @@ pub fn buildAnimationsPage() *gtk.GtkBox {
 
 const BIND_ACTION_LABELS = blk: {
     const Info = @typeInfo(hypr.BindAction).@"enum";
-    var arr: [Info.fields.len][*:0]const u8 = undefined;
-    for (Info.fields, 0..) |f, i| {
-        arr[i] = @field(hypr.BindAction, f.name).displayName();
+    var arr: [Info.field_names.len][*:0]const u8 = undefined;
+    for (Info.field_names, 0..) |f, i| {
+        arr[i] = @field(hypr.BindAction, f).displayName();
     }
     break :blk arr;
 };
@@ -1545,13 +1546,11 @@ fn openBindDialog(parent: *anyopaque, idx: usize) void {
     const content = newDialogBox();
     const group = gtk.adw_preferences_group_new();
     addTextRow(group, "Combo", &b.combo, 200);
-    addComboRow(group, "Action", &BIND_ACTION_LABELS, @intFromEnum(b.action), @ptrCast(&onBindActionChanged), @ptrCast(b));
+    addComboRow(group, "Action", &BIND_ACTION_LABELS, @backingInt(b.action), @ptrCast(&onBindActionChanged), @ptrCast(b));
     addTextRow(group, "Argument", &b.arg, 300);
     addSwitchRow(group, "Locked", "Binds while the keyboard is locked (e.g. screen blank).", b.locked, @ptrCast(&onBoolChanged), @ptrCast(&b.locked));
     addSwitchRow(group, "Repeating", "Repeats while held (e.g. workspace/move binds).", b.repeating, @ptrCast(&onBoolChanged), @ptrCast(&b.repeating));
-    addSwitchRow(group, "Mouse",
-        "Mouse bind: combo is a button like <code>BTN_LEFT</code>; leave Combo empty and enter the button here.",
-        b.mouse, @ptrCast(&onBoolChanged), @ptrCast(&b.mouse));
+    addSwitchRow(group, "Mouse", "Mouse bind: combo is a button like <code>BTN_LEFT</code>; leave Combo empty and enter the button here.", b.mouse, @ptrCast(&onBoolChanged), @ptrCast(&b.mouse));
     gtk.gtk_box_append(content, @ptrCast(group));
     presentDialog(parent, if (b.combo.len != 0) "Edit Keybind" else "Edit Mouse Bind", content, @ptrCast(&onBindDialogClosed));
 }

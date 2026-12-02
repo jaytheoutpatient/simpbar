@@ -12,6 +12,7 @@
 //! rest of the desktop passes clicks straight through to windows.
 
 const std = @import("std");
+const fmtz = @import("fmtz");
 const builtin = @import("builtin");
 const posix = std.posix;
 const wayland = @import("wayland");
@@ -190,28 +191,28 @@ var g_kb_ready = false;
 fn resolveConfigPaths() void {
     const home = std.mem.span(getenv("HOME") orelse return);
     var dir_buf: [512]u8 = undefined;
-    const dir = std.fmt.bufPrintZ(&dir_buf, "{s}/.config/simpbar", .{home}) catch return;
+    const dir = fmtz.bufPrintZ(&dir_buf, "{s}/.config/simpbar", .{home}) catch return;
     _ = posix.system.mkdir(dir.ptr, 0o755); // EEXIST on a normal first boot — best-effort
-    shell_config_path = std.fmt.bufPrintZ(&shell_config_path_buf, "{s}/shell.json", .{dir}) catch "";
-    matugen_path = std.fmt.bufPrintZ(&matugen_path_buf, "{s}/matugen.json", .{dir}) catch "";
-    reminders_path = std.fmt.bufPrintZ(&reminders_path_buf, "{s}/reminders.txt", .{dir}) catch "";
-    notes_dir_path = std.fmt.bufPrintZ(&notes_dir_path_buf, "{s}/notes", .{dir}) catch "";
+    shell_config_path = fmtz.bufPrintZ(&shell_config_path_buf, "{s}/shell.json", .{dir}) catch "";
+    matugen_path = fmtz.bufPrintZ(&matugen_path_buf, "{s}/matugen.json", .{dir}) catch "";
+    reminders_path = fmtz.bufPrintZ(&reminders_path_buf, "{s}/reminders.txt", .{dir}) catch "";
+    notes_dir_path = fmtz.bufPrintZ(&notes_dir_path_buf, "{s}/notes", .{dir}) catch "";
     if (notes_dir_path.len > 0) _ = posix.system.mkdir(notes_dir_path.ptr, 0o755); // sticky-note slots
     // The shortcuts folder — the freedesktop ~/Desktop. Never mkdir'd
     // here on purpose: an empty desktop shows no grid, and the app
     // drawer's "Add to desktop" creates it on the first drop.
     const homez = std.mem.span(getenv("HOME") orelse "");
-    desktop_dir_path = std.fmt.bufPrintZ(&desktop_dir_path_buf, "{s}/Desktop", .{homez}) catch "";
+    desktop_dir_path = fmtz.bufPrintZ(&desktop_dir_path_buf, "{s}/Desktop", .{homez}) catch "";
     // Per-widget on/off list (written by simpbar-config, one widget id per
     // line): widgets named here are skipped at startup. Missing file means
     // all enabled, so fresh installs behave exactly as before. A separate
     // file rather than flags inside shell.json so the GUI never has to
     // rewrite shell.json (which would risk clobbering drag-persisted widget
     // positions); the GUI owns this file outright.
-    widgets_disabled_path = std.fmt.bufPrintZ(&widgets_disabled_path_buf, "{s}/widgets-disabled", .{dir}) catch "";
+    widgets_disabled_path = fmtz.bufPrintZ(&widgets_disabled_path_buf, "{s}/widgets-disabled", .{dir}) catch "";
     // Pidfile so simpbar-config can restart the widgets when a toggle flips
     // (same convention as the bar's simpbar.pid).
-    shell_pidfile_path = std.fmt.bufPrintZ(&shell_pidfile_path_buf, "{s}/simpbar-shell.pid", .{dir}) catch "";
+    shell_pidfile_path = fmtz.bufPrintZ(&shell_pidfile_path_buf, "{s}/simpbar-shell.pid", .{dir}) catch "";
 }
 
 fn readFileAlloc(allocator: std.mem.Allocator, path: [:0]const u8) ![]u8 {
@@ -234,14 +235,14 @@ fn readFileAlloc(allocator: std.mem.Allocator, path: [:0]const u8) ![]u8 {
 }
 
 /// Bitmask of widgets the user switched off in simpbar-config: bit i is
-/// @intFromEnum(WidgetId) for each id named (one per line) in the
+/// @backingInt(WidgetId) for each id named (one per line) in the
 /// widgets-disabled file. Missing/unreadable file = 0 (all enabled).
 /// Unknown ids warn and skip rather than failing startup.
 fn disabledMask(allocator: std.mem.Allocator) u8 {
     // The u8 mask (and u3 shifts below) hold at most 8 widgets — today there
     // are 7. Trip the compiler, not a runtime panic, if an 8th+ arrives.
     comptime {
-        const n = @typeInfo(widgets_mod.WidgetId).@"enum".fields.len;
+        const n = @typeInfo(widgets_mod.WidgetId).@"enum".field_names.len;
         if (n > 8) @compileError("disabledMask: u8 mask holds at most 8 widgets");
     }
     if (widgets_disabled_path.len == 0) return 0;
@@ -256,7 +257,7 @@ fn disabledMask(allocator: std.mem.Allocator) u8 {
             logging.warn("widgets: unknown id \"{s}\" in widgets-disabled — skipping", .{id});
             continue;
         };
-        mask |= @as(u8, 1) << @as(u3, @intCast(@intFromEnum(e)));
+        mask |= @as(u8, 1) << @as(u3, @intCast(@backingInt(e)));
     }
     return mask;
 }
@@ -270,7 +271,7 @@ fn applyDisabledWidgets(allocator: std.mem.Allocator, cfg: *ShellConfig) void {
     if (mask == 0) return;
     var n: usize = 0;
     for (cfg.widget_cfgs[0..cfg.widget_count]) |wc| {
-        const bit: u8 = @as(u8, 1) << @as(u3, @intCast(@intFromEnum(wc.id)));
+        const bit: u8 = @as(u8, 1) << @as(u3, @intCast(@backingInt(wc.id)));
         if (mask & bit != 0) {
             logging.step("widgets: {s} switched off — skipping", .{@tagName(wc.id)});
             continue;
@@ -557,7 +558,7 @@ const Host = struct {
     widgets: [MAX_WIDGETS]widgets_mod.Widget = undefined,
     widget_rects: [MAX_WIDGETS]widgets_mod.Rect = undefined,
     widget_count: usize = 0,
-    next_tick_ms: [MAX_WIDGETS]i64 = [_]i64{0} ** MAX_WIDGETS,
+    next_tick_ms: [MAX_WIDGETS]i64 = @splat(0),
     needs_repaint: bool = false,
     /// Per-widget ARGB tile cache (allocated in initWidgets, freed in
     /// main): a widget re-renders into its own tile only when its
@@ -565,15 +566,15 @@ const Host = struct {
     /// onto a fresh zero-filled surface. The watch's 6 Hz beat then costs
     /// one 190x240 repaint instead of re-rastering every widget on every
     /// output (measured: 12% -> ~3% of a core).
-    tiles: [MAX_WIDGETS]?[]u32 = [_]?[]u32{null} ** MAX_WIDGETS,
+    tiles: [MAX_WIDGETS]?[]u32 = @splat(null),
     tile_dirty: u16 = 0xFFFF, // all dirty until first paint; MAX_WIDGETS ≤ 16
     /// Per-widget zoomed fonts (corner resize scales content, not just the
     /// card): slot i holds a face at the integer pixel size matching the
     /// widget's current zoom, or null when it renders at base size / the
     /// scaled load failed. Re-created only when the size bucket changes.
     /// Note1 never zooms (it reflows) and always uses the shared font.
-    zoom_fonts: [MAX_WIDGETS]?font_mod.Font = [_]?font_mod.Font{null} ** MAX_WIDGETS,
-    zoom_px: [MAX_WIDGETS]u32 = [_]u32{0} ** MAX_WIDGETS,
+    zoom_fonts: [MAX_WIDGETS]?font_mod.Font = @splat(null),
+    zoom_px: [MAX_WIDGETS]u32 = @splat(0),
     hovered_index: ?usize = null,
     pointer_desktop: ?usize = null,
     pointer_x: i32 = 0,
@@ -769,7 +770,7 @@ fn saveConfig(host: *Host) void {
     if (!w.append("  ]\n}\n")) return;
 
     var tmp_buf: [532]u8 = undefined;
-    const tmp = std.fmt.bufPrintZ(&tmp_buf, "{s}.tmp", .{shell_config_path}) catch return;
+    const tmp = fmtz.bufPrintZ(&tmp_buf, "{s}.tmp", .{shell_config_path}) catch return;
     const raw_fd = posix.system.open(tmp.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(posix.mode_t, 0o644));
     if (raw_fd < 0) {
         logging.warn("config: could not write {s}", .{tmp});
@@ -1404,7 +1405,7 @@ fn keyboardListener(_: *wl.Keyboard, event: wl.Keyboard.Event, host: *Host) void
             buf[got] = 0; // xkb wants a NUL-terminated string
             if (g_xkb_ctx == null) g_xkb_ctx = xkb.xkb_context_new(xkb.CONTEXT_NO_FLAGS);
             const ctx = g_xkb_ctx orelse return;
-            const km = xkb.xkb_keymap_new_from_string(ctx, buf[0..got:0], xkb.KEYMAP_FORMAT_TEXT_V1, xkb.KEYMAP_COMPILE_NO_FLAGS) orelse {
+            const km = xkb.xkb_keymap_new_from_string(ctx, buf[0..got :0], xkb.KEYMAP_FORMAT_TEXT_V1, xkb.KEYMAP_COMPILE_NO_FLAGS) orelse {
                 logging.warn("kb: keymap parse failed ({d} bytes read)", .{got});
                 return;
             };
@@ -1716,7 +1717,7 @@ const IPC_PATH_LEN = 256;
 
 fn ipcSockPathZ(buf: []u8) ?[:0]const u8 {
     const dir = std.mem.sliceTo(getenv("XDG_RUNTIME_DIR") orelse return null, 0);
-    return std.fmt.bufPrintZ(buf, "{s}/simpbar-shell.sock", .{dir}) catch null;
+    return fmtz.bufPrintZ(buf, "{s}/simpbar-shell.sock", .{dir}) catch null;
 }
 
 fn ipcUnixAddr(path: []const u8) !std.os.linux.sockaddr.un {
@@ -1902,12 +1903,13 @@ pub fn main(init: std.process.Init.Minimal) !void {
         };
         posix.sigaction(.USR1, &act, null);
     }
-    // DebugAllocator does leak tracking and guard work on every allocation;
-    // keep it for Debug builds, but use libc's release allocator for the
-    // shipping builds. Both choices stay paired with every free below.
-    var gpa_state = std.heap.DebugAllocator(.{}){};
+    // SafeAllocator (Zig 0.17's replacement for DebugAllocator) does leak
+    // tracking and guard work on every allocation; keep it for Debug builds,
+    // but use libc's release allocator for the shipping builds. Both choices
+    // stay paired with every free below.
+    var gpa_state = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa_state.deinit();
-    const gpa: std.mem.Allocator = if (builtin.mode == .Debug)
+    const gpa: std.mem.Allocator = if (builtin.mode == .debug)
         gpa_state.allocator()
     else
         std.heap.c_allocator;
@@ -2091,7 +2093,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var poll_fds = [_]posix.pollfd{
         .{ .fd = display.getFd(), .events = posix.POLL.IN, .revents = 0 },
         .{ .fd = ipc_fd, .events = posix.POLL.IN, .revents = 0 },
-    } ++ [_]posix.pollfd{.{ .fd = -1, .events = posix.POLL.IN, .revents = 0 }} ** MAX_WIDGETS;
+    } ++ @as([MAX_WIDGETS]posix.pollfd, @splat(.{ .fd = -1, .events = posix.POLL.IN, .revents = 0 }));
 
     while (true) {
         // Refresh the pipe fds (they change across fetch cycles).

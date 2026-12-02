@@ -14,10 +14,17 @@
 //! implementation.
 
 const std = @import("std");
-// Not gdk-pixbuf.h directly — see the comment in build.zig on why.
-const c = @cImport({
-    @cInclude("gdkpixbuf_shim.h");
-});
+// gdkpixbuf_shim.h is plain C; Zig 0.17 has no @cImport, so declare the
+// handful of symbols directly instead of translating the header.
+const SimpbarPixbuf = opaque {};
+extern fn simpbar_pixbuf_load(path: [*:0]const u8, target_size: c_int) ?*SimpbarPixbuf;
+extern fn simpbar_pixbuf_free(pb: *SimpbarPixbuf) void;
+extern fn simpbar_pixbuf_width(pb: *SimpbarPixbuf) c_int;
+extern fn simpbar_pixbuf_height(pb: *SimpbarPixbuf) c_int;
+extern fn simpbar_pixbuf_rowstride(pb: *SimpbarPixbuf) c_int;
+extern fn simpbar_pixbuf_channels(pb: *SimpbarPixbuf) c_int;
+extern fn simpbar_pixbuf_has_alpha(pb: *SimpbarPixbuf) c_int;
+extern fn simpbar_pixbuf_pixels(pb: *SimpbarPixbuf) [*]const u8;
 
 extern "c" fn access(path: [*:0]const u8, mode: c_int) c_int;
 extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
@@ -432,16 +439,16 @@ pub const DecodedIcon = struct {
 /// `target_size`x`target_size`, preserving aspect ratio (so the result may
 /// be smaller than target_size in one dimension).
 pub fn decodeIcon(gpa: std.mem.Allocator, path: [:0]const u8, target_size: u32) !DecodedIcon {
-    const pb = c.simpbar_pixbuf_load(path.ptr, @intCast(target_size)) orelse return error.DecodeFailed;
-    defer c.simpbar_pixbuf_free(pb);
+    const pb = simpbar_pixbuf_load(path.ptr, @intCast(target_size)) orelse return error.DecodeFailed;
+    defer simpbar_pixbuf_free(pb);
 
-    const w: u32 = @intCast(c.simpbar_pixbuf_width(pb));
-    const h: u32 = @intCast(c.simpbar_pixbuf_height(pb));
+    const w: u32 = @intCast(simpbar_pixbuf_width(pb));
+    const h: u32 = @intCast(simpbar_pixbuf_height(pb));
     if (w == 0 or h == 0) return error.EmptyImage;
-    const rowstride: u32 = @intCast(c.simpbar_pixbuf_rowstride(pb));
-    const n_channels: u32 = @intCast(c.simpbar_pixbuf_channels(pb));
-    const has_alpha = c.simpbar_pixbuf_has_alpha(pb) != 0;
-    const src = c.simpbar_pixbuf_pixels(pb);
+    const rowstride: u32 = @intCast(simpbar_pixbuf_rowstride(pb));
+    const n_channels: u32 = @intCast(simpbar_pixbuf_channels(pb));
+    const has_alpha = simpbar_pixbuf_has_alpha(pb) != 0;
+    const src = simpbar_pixbuf_pixels(pb);
 
     const pixels = try gpa.alloc(u32, w * h);
     errdefer gpa.free(pixels);
@@ -643,4 +650,3 @@ test "a Lutris-style game icon resolves from the plain user dirs" {
     // it always did, instead of something half-failing.
     try t.expect(searchIconPathIn(home, "test_never_installed", &out) == null);
 }
-

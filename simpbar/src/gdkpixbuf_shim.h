@@ -1,10 +1,10 @@
 /* Plain C wrapper around gdk-pixbuf, deliberately free of GLib's macros
  * (G_GNUC_BEGIN_IGNORE_DEPRECATIONS and friends expand to back-to-back
  * _Pragma(...) invocations that Zig's translate-c can't parse when
- * @cImport-ing GLib/gdk-pixbuf headers directly). This header only has
- * plain declarations, so @cImport-ing *this* file works fine; the real
- * gdk-pixbuf.h is only included from the .c side, compiled by a real C
- * compiler instead of translate-c. */
+ * importing GLib/gdk-pixbuf headers directly). This header only has plain
+ * declarations, so Zig 0.17 code declares these symbols with `extern fn`;
+ * the real gdk-pixbuf.h is only included from the .c side, compiled by a
+ * real C compiler instead of translate-c. */
 #ifndef SIMPBAR_GDKPIXBUF_SHIM_H
 #define SIMPBAR_GDKPIXBUF_SHIM_H
 

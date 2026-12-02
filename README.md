@@ -15,11 +15,30 @@ curl -sSL https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/instal
 
 Interactive — answers a few questions, asks for sudo **once**, then installs everything. Reboot when done (`systemctl reboot`).
 
-What you get: bar + desktop widgets + app drawer with Bluetooth, wallpaper picker with matugen auto-theming, foot, rofi, swaync, fish, Neovim, browser/Discord of your choice, OBS/video tools optional. Gaming launchers (Steam/Lutris/Heroic) come from the Xero installer's GAMING picks.
+## Building from source
+
+The Zig sources target **Zig 0.17.1** (the installer downloads this exact
+release if your system Zig differs). `simpbar-shell` imports modules from the
+sibling `simpbar/` tree, so keep both directories side by side:
+
+```sh
+cd simpbar       && zig build -Doptimize=ReleaseFast
+cd ../simpbar-shell && zig build -Doptimize=ReleaseFast
+```
+
+Run `zig build test` in `simpbar/` for the unit tests. Wayland protocol
+bindings are generated at build time by `zig-wayland`; see
+`simpbar/protocols/README.md` for the vendored XML files.
+
+When `install.sh` is run from a source checkout (`bash install.sh`), it
+installs that checkout's files instead of downloading the repository's main
+branch. The `curl | bash` one-liner still downloads `main`.
+
+What you get: bar + desktop widgets + app drawer with Bluetooth, wallpaper picker with matugen auto-theming, a terminal, rofi, swaync, Neovim, and a browser/Discord client of your choice. Gaming launchers (Steam/Lutris/Heroic) come from the Xero installer's GAMING picks.
 
 ## Desktop widgets
 
-`simpbar-shell` paints widget cards on the wallpaper layer: clock, weather, media controls, system monitor, calendar with reminders, analog watch, sticky note.
+`simpbar-shell` paints widget cards on the wallpaper layer: clock, weather, media controls, system monitor, calendar with reminders, analog watch, sticky note, and a desktop shortcut grid.
 
 - Same matugen colors as the bar, translucent cards.
 - **Ctrl + drag** any card to move it — position saves to `~/.config/simpbar/shell.json`.

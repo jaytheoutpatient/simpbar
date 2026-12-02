@@ -14,6 +14,7 @@
 //! shell renders with Cairo.
 
 const std = @import("std");
+const fmtz = @import("fmtz");
 const posix = std.posix;
 const font_mod = @import("font");
 const art_mod = @import("art");
@@ -921,8 +922,8 @@ const libc_time = struct {
 const DAYS = [_][]const u8{ "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
 const MONTHS = [_][]const u8{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 const MONTHS_FULL = [_][]const u8{
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December",
+    "January", "February", "March",     "April",   "May",      "June",
+    "July",    "August",   "September", "October", "November", "December",
 };
 const WD_ROW = [_][]const u8{ "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" };
 
@@ -1205,7 +1206,7 @@ pub const WeatherWidget = struct {
     pub fn click(self: *const WeatherWidget) void {
         _ = self;
         var url_buf: [64]u8 = undefined;
-        const cmd = std.fmt.bufPrintZ(&url_buf, "xdg-open https://wttr.in/", .{}) catch return;
+        const cmd = fmtz.bufPrintZ(&url_buf, "xdg-open https://wttr.in/", .{}) catch return;
         spawnDetached(cmd);
     }
 };
@@ -1393,7 +1394,7 @@ pub const MediaWidget = struct {
             return;
         }
         var script: [1024]u8 = undefined;
-        const s = std.fmt.bufPrintZ(&script, "curl -s -o {s} -- '{s}' && printf art-ok || printf art-fail", .{ ART_CACHE, u }) catch {
+        const s = fmtz.bufPrintZ(&script, "curl -s -o {s} -- '{s}' && printf art-ok || printf art-fail", .{ ART_CACHE, u }) catch {
             self.art = .failed;
             return;
         };
@@ -1580,7 +1581,7 @@ pub const MediaWidget = struct {
                 r.y + c.zx(CARD_PAD) + @divTrunc(cover - ah, 2),
                 @intCast(aw),
                 @intCast(ah),
-                self.art_rgba[0..@as(usize, self.art_w) * self.art_h * 4],
+                self.art_rgba[0 .. @as(usize, self.art_w) * self.art_h * 4],
                 if (tile_r > 0) tile_r - 1 else 0,
             );
         } else {
@@ -1681,7 +1682,7 @@ pub const MediaWidget = struct {
                             .playlist => "Playlist",
                         };
                         var cmd_buf: [32]u8 = undefined;
-                        const cmd = std.fmt.bufPrintZ(&cmd_buf, "playerctl loop {s}", .{arg}) catch return;
+                        const cmd = fmtz.bufPrintZ(&cmd_buf, "playerctl loop {s}", .{arg}) catch return;
                         spawnDetached(cmd);
                         self.loop_mode = target;
                     },
@@ -2117,7 +2118,7 @@ pub const CalendarWidget = struct {
         // the fetch pipe always reaches EOF-with-bytes (the Fetcher treats a
         // fully empty read as "still in flight"); --max-time stops a black-
         // holed network from wedging the fetcher (and the retry gate) open.
-        const s = std.fmt.bufPrintZ(&script, "curl -sf --max-time 20 -- '{s}' || printf '\\nH'", .{url}) catch return;
+        const s = fmtz.bufPrintZ(&script, "curl -sf --max-time 20 -- '{s}' || printf '\\nH'", .{url}) catch return;
         var argv = [_:null]?[*:0]const u8{ "sh", "-c", s.ptr, null };
         self.fetch.start("/bin/sh", &argv);
         self.phase = .holidays;
@@ -2281,7 +2282,7 @@ pub const CalendarWidget = struct {
             const title = shQuote(r.text(), &t_q) orelse continue;
             const body = shQuote(when, &w_q) orelse continue;
             var cmd: [560]u8 = undefined;
-            const s = std.fmt.bufPrintZ(&cmd, "notify-send -a simpbar -u normal {s} {s}", .{ title, body }) catch continue;
+            const s = fmtz.bufPrintZ(&cmd, "notify-send -a simpbar -u normal {s} {s}", .{ title, body }) catch continue;
             logging.step("calendar: reminder due, notifying: {s}", .{r.text()});
             spawnDetached(s);
         }
@@ -2299,7 +2300,7 @@ pub const CalendarWidget = struct {
         // grep match and wrote '+'-prefixed lines. Cast to unsigned.
         const ds = std.fmt.bufPrint(&d_buf, "{d:0>4}-{d:0>2}-{d:0>2}", .{ @as(u32, @intCast(@max(y, 0))), m, d }) catch return;
         var script: [1536]u8 = undefined;
-        const s = std.fmt.bufPrintZ(&script,
+        const s = fmtz.bufPrintZ(&script,
             \\printf 'menu-run\n'
             \\f='{s}'
             \\d='{s}'
@@ -2726,7 +2727,7 @@ pub const WatchWidget = struct {
         self.bezel_min = 0;
         logging.step("watch: timer done ({d} min)", .{mins});
         var nb: [256]u8 = undefined;
-        const msg = std.fmt.bufPrintZ(
+        const msg = fmtz.bufPrintZ(
             &nb,
             "notify-send -a simpbar -u critical 'Timer done' '{d}-minute timer up' && canberra-gtk-play -f /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga 2>/dev/null || paplay /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga 2>/dev/null || true",
             .{mins},
@@ -3790,7 +3791,7 @@ pub const IconsWidget = struct {
                     break;
                 }
                 var pbuf: [ICON_PATH_MAX + 1]u8 = undefined;
-                const rel = std.fmt.bufPrintZ(&pbuf, "{s}/{s}", .{ self.dir(), name }) catch continue;
+                const rel = fmtz.bufPrintZ(&pbuf, "{s}/{s}", .{ self.dir(), name }) catch continue;
                 var raw: [8192]u8 = undefined;
                 const got = readFileCapped(rel, &raw);
                 if (!parseDesktopFile(&fresh[count], raw[0..got], self.dir(), name)) continue;
@@ -3845,6 +3846,9 @@ pub const IconsWidget = struct {
     /// Insertion sort over the (≤64) items — alphabetical by name, the
     /// classic auto-arranged desktop order.
     fn sortItems(items: []DesktopItem) void {
+        // An empty (or one-item) desktop is common — a range like 1..0
+        // underflows in Zig 0.17 and panics before the loop can do nothing.
+        if (items.len < 2) return;
         for (1..items.len) |i| {
             var j = i;
             while (j > 0 and nameLess(&items[j], &items[j - 1])) {
@@ -4109,7 +4113,7 @@ pub const IconsWidget = struct {
         execz[item.exec_len] = 0;
 
         var scratch: [2 * ICON_EXEC_MAX + 2 * ICON_ARGS_MAX]u8 = undefined;
-        var child_argv = [_]?[*:0]const u8{null} ** (ICON_ARGS_MAX + 1);
+        var child_argv: [ICON_ARGS_MAX + 1]?[*:0]const u8 = @splat(null);
         var argc: usize = 0;
 
         if (item.terminal) {
@@ -4455,6 +4459,7 @@ fn wrapLines(measure: anytype, text: []const u8, max_w: i64, lines: []LayoutLine
 /// wins when the caret sits on a line break).
 fn caretLine(lines: []const LayoutLine, count: usize, caret: usize) usize {
     var li: usize = 0;
+    if (count < 2) return li;
     for (1..count) |i| {
         if (lines[i].start > caret) break;
         li = i;
@@ -4496,7 +4501,7 @@ pub const KEY_DELETE: u32 = 111;
 pub fn writeFileAtomicZ(path: [:0]const u8, data: []const u8) bool {
     if (path.len + 4 >= 512) return false;
     var tmp_buf: [400]u8 = undefined;
-    const tmp = std.fmt.bufPrintZ(&tmp_buf, "{s}.tmp", .{path}) catch return false;
+    const tmp = fmtz.bufPrintZ(&tmp_buf, "{s}.tmp", .{path}) catch return false;
     const raw_fd = posix.system.open(tmp.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(posix.mode_t, 0o644));
     if (raw_fd < 0) return false;
     const fd: posix.fd_t = @intCast(raw_fd);

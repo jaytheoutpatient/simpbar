@@ -124,13 +124,15 @@ input_path = "~/.config/matugen/templates/qt6ct-colors.conf"
 output_path = "~/.config/qt6ct/colors/matugen.conf"
 
 # ═══════════════════════════ Zen Browser ═══════════════════════════
-# Renders the profile's chrome/userChrome.css and ensures the
-# toolkit.legacyUserProfileCustomizations.stylesheets pref is enabled so the
-# file is actually loaded.
+# Renders to a stable staging file, then zen-apply.py copies it into every
+# Zen profile's chrome/ directory and enables the
+# toolkit.legacyUserProfileCustomizations.stylesheets pref. Profile directory
+# names carry a random suffix, so they cannot be named in output_path.
+# Handles both native (~/.config/zen) and Flatpak installs.
 [templates.zen]
 input_path = "~/.config/matugen/templates/zen-userchrome.css"
-output_path = "~/.config/zen/1zf1flh5.Default (release)/chrome/userChrome.css"
-post_hook = "sh -c 'python3 \"$HOME/.config/matugen/zen-enable-pref.py\" \"$HOME/.config/zen/1zf1flh5.Default (release)/prefs.js\"'"
+output_path = "~/.config/simpbar/zen-userchrome.css"
+post_hook = "sh -c 'python3 \"$HOME/.config/matugen/zen-apply.py\"'"
 
 # ═══════════════════════ Steam (Millennium) ═══════════════════════
 # Renders a complete Millennium skin to ~/.local/share/Steam/millennium/themes/

@@ -10,6 +10,7 @@
 //! binaries that import this module, so std.posix.system is available.
 
 const std = @import("std");
+const fmtz = @import("fmtz");
 
 extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
 
@@ -157,7 +158,7 @@ fn scanApplicationsDir(
         if (dup) continue;
 
         var path_buf: [1024]u8 = undefined;
-        const path = std.fmt.bufPrintZ(&path_buf, "{s}/{s}", .{ dir_path, name }) catch continue;
+        const path = fmtz.bufPrintZ(&path_buf, "{s}/{s}", .{ dir_path, name }) catch continue;
         const data = readFileAlloc(arena, path) catch continue;
         if (parseDesktop(data, arena)) |entry| {
             var owned = entry;
@@ -185,10 +186,10 @@ fn scanApplicationsDir(
 /// never see. That's the whole reason a running sandboxed app's dot had no
 /// icon to wear.
 pub fn applicationsDirs(arena: std.mem.Allocator, home: []const u8, out: *std.ArrayList([:0]const u8)) !void {
-    // allocPrintSentinel, not bufPrintZ: the returned slices outlive this
-    // frame, and opendir wants them NUL-terminated.
-    try out.append(arena, try std.fmt.allocPrintSentinel(arena, "{s}/.local/share/applications", .{home}, 0));
-    try out.append(arena, try std.fmt.allocPrintSentinel(arena, "{s}/.local/share/flatpak/exports/share/applications", .{home}, 0));
+    // printSentinel, not bufPrintZ: the returned slices outlive this frame,
+    // and opendir wants them NUL-terminated.
+    try out.append(arena, try arena.printSentinel("{s}/.local/share/applications", .{home}, 0));
+    try out.append(arena, try arena.printSentinel("{s}/.local/share/flatpak/exports/share/applications", .{home}, 0));
     try out.append(arena, "/usr/local/share/applications");
     try out.append(arena, "/usr/share/applications");
     try out.append(arena, "/var/lib/flatpak/exports/share/applications");

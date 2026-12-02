@@ -14,10 +14,11 @@
 // that carry a given multi-value key (bind, window_rule, exec_once, ...).
 
 const std = @import("std");
+const fmtz = @import("fmtz");
 
 const gpa = std.heap.c_allocator;
 
-// Raw libc file I/O (mirrors hyprland.zig — Zig 0.16's std.Io.Dir wants an
+// Raw libc file I/O (mirrors hyprland.zig — Zig 0.16+'s std.Io.Dir wants an
 // explicit Io instance for every operation, which is overkill here).
 extern "c" fn open(path: [*:0]const u8, flags: c_int, mode: c_uint) c_int;
 extern "c" fn close(fd: c_int) c_int;
@@ -137,7 +138,7 @@ pub const Doc = struct {
 
         const dir_end = std.mem.lastIndexOfScalar(u8, self.path, '/') orelse return false;
         var tmp_buf: [MAX_LINE + 64]u8 = undefined;
-        const tmp = std.fmt.bufPrintZ(&tmp_buf, "{s}/.simpbar-mango-tmp", .{self.path[0..dir_end]}) catch return false;
+        const tmp = fmtz.bufPrintZ(&tmp_buf, "{s}/.simpbar-mango-tmp", .{self.path[0..dir_end]}) catch return false;
 
         if (!writeAll(tmp.ptr, buf.items)) {
             _ = unlink(tmp.ptr);

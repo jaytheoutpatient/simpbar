@@ -21,6 +21,7 @@
 // Modules and Shortcuts tabs are still placeholders — later steps.
 
 const std = @import("std");
+const fmtz = @import("fmtz");
 const gtk = @import("welcome_gtk.zig");
 const hg = @import("hypr_gtk.zig");
 const hypr = @import("hyprland.zig");
@@ -104,9 +105,9 @@ const ModuleKind = enum {
 // ones happen to already be in config.json. Keep this in sync with
 // drawRightGroup's switch if a new right-side kind is ever added.
 const RIGHT_MODULE_KINDS = [_]ModuleKind{
-    .power, .drawer_toggle, .volume, .pacman, .tray,
-    .weather, .cpu, .ram, .network, .disk,
-    .battery, .custom_script, .cpu_temp, .cava, .layout,
+    .power,   .drawer_toggle, .volume,   .pacman,  .tray,
+    .weather, .cpu,           .ram,      .network, .disk,
+    .battery, .custom_script, .cpu_temp, .cava,    .layout,
 };
 
 // The kind set shared by the Left and Center groups. main.zig now draws
@@ -336,13 +337,13 @@ var shell_pidfile_path: [:0]const u8 = "";
 fn resolvePaths() void {
     const home = std.mem.span(getenv("HOME") orelse "/root");
     var dir_buf: [480]u8 = undefined;
-    const dir = std.fmt.bufPrintZ(&dir_buf, "{s}/.config/simpbar", .{home}) catch return;
+    const dir = fmtz.bufPrintZ(&dir_buf, "{s}/.config/simpbar", .{home}) catch return;
     _ = mkdir(dir.ptr, 0o755);
-    config_json_path = std.fmt.bufPrintZ(&config_json_path_buf, "{s}/config.json", .{dir}) catch "";
-    pidfile_path = std.fmt.bufPrintZ(&pidfile_path_buf, "{s}/simpbar.pid", .{dir}) catch "";
-    matugen_type_path = std.fmt.bufPrintZ(&matugen_type_path_buf, "{s}/matugen-type", .{dir}) catch "";
-    widgets_disabled_path = std.fmt.bufPrintZ(&widgets_disabled_path_buf, "{s}/widgets-disabled", .{dir}) catch "";
-    shell_pidfile_path = std.fmt.bufPrintZ(&shell_pidfile_path_buf, "{s}/simpbar-shell.pid", .{dir}) catch "";
+    config_json_path = fmtz.bufPrintZ(&config_json_path_buf, "{s}/config.json", .{dir}) catch "";
+    pidfile_path = fmtz.bufPrintZ(&pidfile_path_buf, "{s}/simpbar.pid", .{dir}) catch "";
+    matugen_type_path = fmtz.bufPrintZ(&matugen_type_path_buf, "{s}/matugen-type", .{dir}) catch "";
+    widgets_disabled_path = fmtz.bufPrintZ(&widgets_disabled_path_buf, "{s}/widgets-disabled", .{dir}) catch "";
+    shell_pidfile_path = fmtz.bufPrintZ(&shell_pidfile_path_buf, "{s}/simpbar-shell.pid", .{dir}) catch "";
 }
 
 // ---------------------------------------------------------------------
@@ -932,14 +933,13 @@ fn loadConfigFromDisk() void {
 
     const j = parsed.appearance;
     const hexes = [_][]const u8{
-        j.bg_color,                    j.text_color,
-        j.border_color,                j.hover_color,
-        j.module_bg_color,             j.cava_color,
-        j.workspace_active_color,
-        j.workspace_inactive_color,
-        j.popup_bg_color,              j.popup_hover_color,
-        j.popup_separator_color,       j.popup_disabled_color,
-        j.bezel_color,                 j.matrix_color,
+        j.bg_color,               j.text_color,
+        j.border_color,           j.hover_color,
+        j.module_bg_color,        j.cava_color,
+        j.workspace_active_color, j.workspace_inactive_color,
+        j.popup_bg_color,         j.popup_hover_color,
+        j.popup_separator_color,  j.popup_disabled_color,
+        j.bezel_color,            j.matrix_color,
         j.lava_color,
     };
     for (hexes, 0..) |hex, i| {
@@ -1528,13 +1528,13 @@ fn buildAutoThemeRow(group: *gtk.AdwPreferencesGroup) void {
 // matugen, which derives the palette the bar then merges in. Values must stay
 // byte-for-byte in sync with matugen; labels are just what the user reads.
 const MATUGEN_TYPE_CHOICES = [_][]const u8{
-    "scheme-tonal-spot", "scheme-content",     "scheme-expressive", "scheme-fidelity",
-    "scheme-fruit-salad", "scheme-monochrome", "scheme-neutral",   "scheme-rainbow",
-    "scheme-vibrant",    "scheme-smart",
+    "scheme-tonal-spot",  "scheme-content",    "scheme-expressive", "scheme-fidelity",
+    "scheme-fruit-salad", "scheme-monochrome", "scheme-neutral",    "scheme-rainbow",
+    "scheme-vibrant",     "scheme-smart",
 };
 const MATUGEN_TYPE_LABELS = [_][*:0]const u8{
-    "Tonal spot (default)", "Content", "Expressive", "Fidelity",
-    "Fruit salad",          "Monochrome", "Neutral", "Rainbow",
+    "Tonal spot (default)", "Content",    "Expressive", "Fidelity",
+    "Fruit salad",          "Monochrome", "Neutral",    "Rainbow",
     "Vibrant",              "Smart",
 };
 
@@ -1735,15 +1735,15 @@ fn onMatrixDistroChanged(row: *gtk.AdwComboRow, _: *gtk.GParamSpec, _: ?*anyopaq
 // "all"/"tux", which the bar resolves itself) — they are written straight
 // into config.json, so they must stay byte-for-byte in sync.
 const MATRIX_DISTRO_CHOICES = [_][]const u8{
-    "all",       "arch",   "cachyos", "endeavouros", "garuda",
-    "manjaro",   "artix",  "xerolinux", "debian",    "ubuntu",
-    "pop_os",    "linuxmint", "fedora", "nixos",     "opensuse",
-    "gentoo",    "void",   "alpine",  "tux",
+    "all",     "arch",      "cachyos",   "endeavouros", "garuda",
+    "manjaro", "artix",     "xerolinux", "debian",      "ubuntu",
+    "pop_os",  "linuxmint", "fedora",    "nixos",       "opensuse",
+    "gentoo",  "void",      "alpine",    "tux",
 };
 const MATRIX_DISTRO_LABELS = [_][*:0]const u8{
-    "All distros", "Arch Linux", "CachyOS",   "EndeavourOS", "Garuda",
-    "Manjaro",     "Artix",      "XeroLinux", "Debian",      "Ubuntu",
-    "Pop!_OS",     "Linux Mint", "Fedora",    "NixOS",       "openSUSE",
+    "All distros", "Arch Linux", "CachyOS",   "EndeavourOS",   "Garuda",
+    "Manjaro",     "Artix",      "XeroLinux", "Debian",        "Ubuntu",
+    "Pop!_OS",     "Linux Mint", "Fedora",    "NixOS",         "openSUSE",
     "Gentoo",      "Void",       "Alpine",    "Tux (generic)",
 };
 
@@ -2070,7 +2070,7 @@ fn addColorRow(group: *gtk.AdwPreferencesGroup, spec: *const ColorSpec, idx: usi
     const button = gtk.gtk_color_dialog_button_new(dialog);
     gtk.gtk_color_dialog_button_set_rgba(button, &live_color_values[idx]);
     gtk.gtk_widget_set_valign(@ptrCast(button), gtk.ALIGN_CENTER);
-    _ = gtk.g_signal_connect_data(@ptrCast(button), "notify::rgba", @ptrCast(&onColorChanged), @constCast(@ptrCast(spec)), null, 0);
+    _ = gtk.g_signal_connect_data(@ptrCast(button), "notify::rgba", @ptrCast(&onColorChanged), @ptrCast(@constCast(spec)), null, 0);
 
     gtk.adw_action_row_add_suffix(row, @ptrCast(button));
     gtk.adw_preferences_group_add(group, @ptrCast(row));
@@ -2738,9 +2738,9 @@ fn resolveApplicationsDir() void {
     applications_dir_resolved = true;
     const home = std.mem.span(getenv("HOME") orelse "/root");
     var dir_buf: [440]u8 = undefined;
-    const dir = std.fmt.bufPrintZ(&dir_buf, "{s}/.local/share/applications", .{home}) catch return;
+    const dir = fmtz.bufPrintZ(&dir_buf, "{s}/.local/share/applications", .{home}) catch return;
     _ = mkdir(dir.ptr, 0o755);
-    applications_dir = std.fmt.bufPrintZ(&applications_dir_buf, "{s}", .{dir}) catch "";
+    applications_dir = fmtz.bufPrintZ(&applications_dir_buf, "{s}", .{dir}) catch "";
 }
 
 /// Name -> filesystem-safe slug: lowercased alphanumerics with runs of
@@ -2920,7 +2920,7 @@ fn onCreateShortcutClicked(_: *gtk.GtkButton, _: ?*anyopaque) callconv(.c) void 
     var slug_buf: [MAX_ROW_TEXT]u8 = undefined;
     const slug = slugify(name, &slug_buf);
     var path_buf: [512]u8 = undefined;
-    const path = std.fmt.bufPrintZ(&path_buf, "{s}/{s}.desktop", .{ applications_dir, slug }) catch {
+    const path = fmtz.bufPrintZ(&path_buf, "{s}/{s}.desktop", .{ applications_dir, slug }) catch {
         logging.warn("shortcuts: slug too long, not creating", .{});
         return;
     };
@@ -5454,7 +5454,6 @@ fn buildWindow(app: *anyopaque) *gtk.AdwApplicationWindow {
     const sidebar_page = gtk.adw_navigation_page_new(@ptrCast(sidebar_toolbar), "Simpbar Config");
     gtk.adw_navigation_split_view_set_sidebar(split_view, sidebar_page);
 
-
     const content_header_bar = gtk.adw_header_bar_new();
     if (hypr_pages.g_mango) {
         const reload_btn = gtk.gtk_button_new_with_label("Reload Mango");
@@ -5468,7 +5467,7 @@ fn buildWindow(app: *anyopaque) *gtk.AdwApplicationWindow {
     const content_toolbar = gtk.adw_toolbar_view_new();
     gtk.adw_toolbar_view_add_top_bar(content_toolbar, @ptrCast(content_header_bar));
     gtk.adw_toolbar_view_set_content(content_toolbar, @ptrCast(content_stack));
-    const content_page = gtk.adw_navigation_page_new(@ptrCast(content_toolbar), "");
+    const content_page = gtk.adw_navigation_page_new(@ptrCast(content_toolbar), "Simpbar Config");
     gtk.adw_navigation_split_view_set_content(split_view, content_page);
 
     gtk.adw_application_window_set_content(window, @ptrCast(split_view));
@@ -5631,4 +5630,3 @@ test "launcher move reorders" {
     try t.expect(g.move(2, 2)); // no-op move still true
     try t.expect(!g.move(9, 0));
 }
-
