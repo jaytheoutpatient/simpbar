@@ -2377,6 +2377,12 @@ configure_extra_packages() {
         # word-splits (picker echo, wc -w counts, install loop).
         ["EasyEffects"]="easyeffects calf lsp-plugins-lv2 mda.lv2 x42-plugins-lv2 zam-plugins-lv2"
         ["Kdenlive"]="kdenlive"
+        ["OBS Studio"]="obs-studio" ["Audacity"]="audacity"
+        # GPU Screen Recorder: include the overlay UI, notification helper and
+        # Intel VA-API drivers so hardware capture works out of the box. AMD
+        # (mesa/libva-mesa-driver) and NVIDIA (nvidia-utils) drivers come from
+        # the Graphics Driver selection.
+        ["GPU Screen Recorder"]="gpu-screen-recorder gpu-screen-recorder-ui gpu-screen-recorder-notification intel-media-driver libva-intel-driver"
         ["Steam"]="steam" ["Lutris"]="lutris" ["Heroic"]="heroic-games-launcher-bin"
         ["DOSBox-X"]="dosbox-x" ["RetroArch"]="retroarch"
     )
@@ -2438,7 +2444,7 @@ configure_extra_packages() {
     fi
 
     if ! video=$(pick_category 2 "CONTENT CREATION" \
-        "Kdenlive"); then
+        "OBS Studio" "Audacity" "Kdenlive" "GPU Screen Recorder"); then
         video="${CONFIG[extra_video]}"
     fi
 
