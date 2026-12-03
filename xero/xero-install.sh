@@ -3007,12 +3007,14 @@ install_extra_software() {
     fi
 }
 
-# GNOME default terminal: Ptyxis ships no system default of its own, so set
-# it with a system dconf default. User overrides still win, and this applies
-# to every account created on the installed system.
-setup_gnome_default_terminal() {
+# GNOME defaults applied system-wide: Ptyxis as the default terminal and the
+# installed shell extensions enabled for new users. User dconf settings still
+# override these defaults.
+setup_gnome_defaults() {
     local profile="$MOUNTPOINT/etc/dconf/profile/user"
-    local keyfile="$MOUNTPOINT/etc/dconf/db/local.d/00-gnome-default-terminal"
+    local term_keyfile="$MOUNTPOINT/etc/dconf/db/local.d/00-gnome-default-terminal"
+    local ext_keyfile="$MOUNTPOINT/etc/dconf/db/local.d/00-gnome-shell-extensions"
+    local have_terminal=0 have_extensions=0
 
     mkdir -p "$MOUNTPOINT/etc/dconf/profile" "$MOUNTPOINT/etc/dconf/db/local.d"
     if [[ -f "$profile" ]]; then
@@ -3021,16 +3023,55 @@ setup_gnome_default_terminal() {
         printf 'user-db:user\nsystem-db:local\n' > "$profile"
     fi
 
-    cat > "$keyfile" << 'EOF'
+    if [[ -x "$MOUNTPOINT/usr/bin/ptyxis" ]]; then
+        cat > "$term_keyfile" << 'EOF'
 [org/gnome/desktop/default-applications/terminal]
 exec='ptyxis'
 exec-arg='--'
 EOF
+        have_terminal=1
+    else
+        rm -f "$term_keyfile"
+        show_warning "Ptyxis is missing — default terminal unchanged"
+    fi
+
+    local -a uuids=()
+    [[ -f "$MOUNTPOINT/usr/share/gnome-shell/extensions/blur-my-shell@aunetx/metadata.json" ]] \
+        && uuids+=("blur-my-shell@aunetx")
+    [[ -f "$MOUNTPOINT/usr/share/gnome-shell/extensions/ubuntu-dock@ubuntu.com/metadata.json" ]] \
+        && uuids+=("ubuntu-dock@ubuntu.com")
+
+    if [[ ${#uuids[@]} -gt 0 ]]; then
+        local list="" u
+        for u in "${uuids[@]}"; do
+            [[ -n "$list" ]] && list+=", "
+            list+="'$u'"
+        done
+        {
+            echo '[org/gnome/shell]'
+            echo "enabled-extensions=[$list]"
+            echo 'disable-user-extensions=false'
+        } > "$ext_keyfile"
+        have_extensions=1
+    else
+        rm -f "$ext_keyfile"
+        show_warning "GNOME shell extensions missing — extension enabling skipped"
+    fi
+
+    if [[ $have_terminal -eq 0 && $have_extensions -eq 0 ]]; then
+        return 0
+    fi
 
     if arch-chroot "$MOUNTPOINT" dconf update 2>/dev/null; then
-        show_success "Ptyxis set as the default GNOME terminal"
+        local msg=""
+        [[ $have_terminal -eq 1 ]] && msg="Ptyxis default terminal"
+        if [[ $have_extensions -eq 1 ]]; then
+            [[ -n "$msg" ]] && msg+=" + "
+            msg+="GNOME extensions enabled"
+        fi
+        show_success "$msg"
     else
-        show_warning "Could not apply the default GNOME terminal setting"
+        show_warning "Could not apply the GNOME default settings"
     fi
 }
 
@@ -3081,11 +3122,7 @@ install_desktop_environment() {
     fi
 
     if [[ "${CONFIG[desktop_env]}" == "gnome" ]]; then
-        if [[ -x "$MOUNTPOINT/usr/bin/ptyxis" ]]; then
-            setup_gnome_default_terminal
-        else
-            show_warning "Ptyxis is missing — default GNOME terminal unchanged"
-        fi
+        setup_gnome_defaults
     fi
 
     # Exactly one display manager may own tty1. ly is the WM/base path.
