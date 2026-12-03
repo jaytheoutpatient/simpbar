@@ -222,7 +222,7 @@ on_err() {
         gum style --foreground 245 --margin "0 2" \
             "Tip: Check the last output above. Common causes are no network/mirror, an unavailable package/repo, or too little free space in the target. If this was during formatting, also check partitions/udev timing."
         echo ""
-        gum input --placeholder "Press Enter to exit..." --width 50
+        gum input --placeholder "Press Enter to exit..." --width 50 || true
     else
         echo "Tip: Check the last output above. Common causes are no network/mirror, an unavailable package/repo, or too little free space in the target."
         echo ""
@@ -1177,7 +1177,7 @@ run_step_visual() {
         STEP_LOG=""
         echo ""
         if have_gum; then
-            gum input --placeholder "Press Enter to exit..." --width 50
+            gum input --placeholder "Press Enter to exit..." --width 50 || true
         else
             read -r -p "Press Enter to exit..." _ < /dev/tty || true
         fi
@@ -1185,6 +1185,14 @@ run_step_visual() {
         # ERR trap, clear the screen, and replace the useful output above with
         # the generic "ERROR at line N" box.
         exit "$status"
+    fi
+
+    # Step functions print warnings into the captured log, which is deleted
+    # on success. Surface them so "failed — continuing" messages are not lost.
+    if grep -qE 'WARN:|⚠' "$logfile" 2>/dev/null; then
+        echo ""
+        grep -E 'WARN:|⚠' "$logfile" | tail -n 8
+        echo ""
     fi
 
     rm -f "$logfile"
@@ -1351,16 +1359,23 @@ select_partitioning_mode() {
         "Manual  │ Choose existing partitions (dual-boot, custom layouts)"
     )
 
-    local mode_sel=""
+    local mode_sel="" mode_status=0
     mode_sel=$(printf '%s\n' "${mode_options[@]}" | gum choose --height 4 \
-        --header "Select partitioning mode:") || true
+        --header "Select partitioning mode:") || mode_status=$?
+
+    if [[ $mode_status -ne 0 ]]; then
+        show_info "Partitioning mode unchanged"
+        sleep 0.5
+        return 0
+    fi
 
     if [[ "$mode_sel" == "Manual"* ]]; then
         CONFIG[partition_mode]="manual"
         manual_partitioning
     else
-        CONFIG[partition_mode]="auto"
-        select_disk
+        if select_disk; then
+            CONFIG[partition_mode]="auto"
+        fi
     fi
 }
 
@@ -1418,36 +1433,50 @@ manual_partitioning() {
     local partitions=()
     while IFS= read -r line; do
         [[ -n "$line" ]] && partitions+=("$line")
-    done < <(lsblk -lpno NAME,SIZE,FSTYPE,LABEL 2>/dev/null \
-        | { grep -E '^/dev/(sd|nvme|vd|mmcblk)[^ ]*[0-9]' || true; } \
+    done < <(lsblk -lpno NAME,SIZE,FSTYPE,LABEL,TYPE 2>/dev/null \
+        | { awk '$NF == "part" && $1 ~ /^\/dev\/(sd|nvme|vd|mmcblk)/' || true; } \
         | sed 's/  */ /g')
 
     if [[ ${#partitions[@]} -eq 0 ]]; then
         show_error "No partitions found. Create partitions first and try again."
-        gum input --placeholder "Press Enter to continue..." --width 50
+        gum input --placeholder "Press Enter to continue..." --width 50 || true
         return
     fi
 
     # ── Boot / EFI partition ──────────────────────────────────────────────────
     echo ""
     if [[ "${CONFIG[uefi]}" == "yes" ]]; then
-        show_info "Select EFI System Partition (ESP)"
+        show_info "Select EFI System Partition (ESP) — required for UEFI"
     else
         show_info "Select boot partition  (or skip to keep /boot on the root partition)"
     fi
     echo ""
 
-    local boot_options=("-- Skip (no separate boot partition) --")
+    # UEFI must have an ESP: firmware cannot read kernels/configs from a
+    # btrfs/ext4 root, so do not offer the BIOS "skip" option there.
+    local boot_options=()
+    if [[ "${CONFIG[uefi]}" != "yes" ]]; then
+        boot_options+=("-- Skip (no separate boot partition) --")
+    fi
     for p in "${partitions[@]}"; do boot_options+=("$p"); done
 
-    local boot_sel=""
+    local boot_sel="" boot_status=0
     boot_sel=$(printf '%s\n' "${boot_options[@]}" | gum choose --height 14 \
-        --header "Boot / EFI partition:") || true
+        --header "Boot / EFI partition:") || boot_status=$?
+
+    if [[ $boot_status -ne 0 ]]; then
+        show_info "Boot partition selection cancelled"
+        return
+    fi
 
     if [[ "$boot_sel" == "-- Skip"* ]]; then
         CONFIG[boot_part]=""
         CONFIG[reuse_efi]="no"
         show_info "No separate boot partition — /boot will live on the root partition"
+    elif [[ -z "$boot_sel" ]]; then
+        show_error "No boot/EFI partition selected."
+        gum input --placeholder "Press Enter to continue..." --width 50 || true
+        return
     else
         CONFIG[boot_part]=$(echo "$boot_sel" | awk '{print $1}')
         show_success "Boot/EFI partition: ${CONFIG[boot_part]}"
@@ -1465,9 +1494,13 @@ manual_partitioning() {
                 "Reuse   │ Mount without formatting   (Windows dual-boot)" \
                 | gum choose --height 4 --header "What to do with this EFI partition:") || true
 
-            if [[ "$efi_action" == "Reuse"* ]]; then
+            if [[ -z "$efi_action" || "$efi_action" == "Reuse"* ]]; then
                 CONFIG[reuse_efi]="yes"
-                show_success "EFI partition will be reused — dual-boot safe"
+                if [[ -z "$efi_action" ]]; then
+                    show_warning "EFI action cancelled — reusing the existing ESP without formatting"
+                else
+                    show_success "EFI partition will be reused — dual-boot safe"
+                fi
             else
                 CONFIG[reuse_efi]="no"
                 show_success "EFI partition will be formatted as FAT32"
@@ -1486,7 +1519,7 @@ manual_partitioning() {
 
     if [[ -z "$root_sel" ]]; then
         show_error "No root partition selected."
-        gum input --placeholder "Press Enter to continue..." --width 50
+        gum input --placeholder "Press Enter to continue..." --width 50 || true
         return
     fi
 
@@ -1519,7 +1552,7 @@ manual_partitioning() {
 
     if [[ -z "$fs_selection" ]]; then
         show_error "No filesystem selected."
-        gum input --placeholder "Press Enter to continue..." --width 50
+        gum input --placeholder "Press Enter to continue..." --width 50 || true
         return
     fi
 
@@ -1581,21 +1614,25 @@ select_disk() {
 
     if [[ ${#disks[@]} -eq 0 ]]; then
         show_error "No suitable disks found!"
-        gum input --placeholder "Press Enter to exit..." --width 50
+        gum input --placeholder "Press Enter to exit..." --width 50 || true
         exit 1
     fi
 
-    local disk_selection=""
-    disk_selection=$(printf '%s\n' "${disks[@]}" | gum choose --height 10 --header "Available disks:") || true
+    local disk_selection="" disk_status=0
+    disk_selection=$(printf '%s\n' "${disks[@]}" | gum choose --height 10 --header "Available disks:") || disk_status=$?
 
-    if [[ -n "$disk_selection" ]]; then
-        CONFIG[disk]=$(echo "$disk_selection" | awk '{print $1}')
-        show_success "Selected disk: ${CONFIG[disk]}"
-
-        echo ""
-        gum style --foreground 245 --margin "0 2" \
-            "$(lsblk "${CONFIG[disk]}" 2>/dev/null)"
+    if [[ $disk_status -ne 0 || -z "$disk_selection" ]]; then
+        show_info "Disk selection cancelled — keeping current configuration"
+        sleep 0.5
+        return 1
     fi
+
+    CONFIG[disk]=$(echo "$disk_selection" | awk '{print $1}')
+    show_success "Selected disk: ${CONFIG[disk]}"
+
+    echo ""
+    gum style --foreground 245 --margin "0 2" \
+        "$(lsblk "${CONFIG[disk]}" 2>/dev/null)"
 
     echo ""
 
@@ -2233,23 +2270,24 @@ configure_extra_packages() {
 
     # Label -> package lookup, scoped per category below.
     declare -A PKG_MAP=(
-        ["Floorp"]="floorp" ["Firefox"]="firefox" ["Brave"]="brave-bin"
-        ["LibreWolf"]="librewolf" ["Vivaldi"]="vivaldi-meta" ["Tor Browser"]="tor-browser-bin"
-        ["Mullvad Browser"]="mullvad-browser-bin" ["Ungoogled Chromium"]="ungoogled-chromium-bin"
-        ["FileZilla"]="filezilla" ["Helium Browser"]="helium-browser-bin" ["Zen Browser"]="zen-browser-bin"
-        ["ZapZap (WhatsApp)"]="zapzap" ["Discord"]="discord" ["Vesktop"]="vesktop"
-        ["Telegram"]="telegram-desktop" ["Ferdium (All-in-one)"]="ferdium-bin"
+        ["Firefox"]="firefox" ["Brave"]="brave-bin"
+        ["LibreWolf"]="librewolf" ["Vivaldi"]="vivaldi-meta"
+        ["Helium Browser"]="helium-browser-bin" ["Zen Browser"]="zen-browser-bin"
+        ["Microsoft Edge"]="microsoft-edge-stable-bin"
+        ["Discord"]="discord" ["Vesktop"]="vesktop"
+        ["Equibop"]="equibop" ["Fluxer"]="fluxer-bin"
         ["Hugo"]="hugo" ["Meld (diff viewer)"]="meld" ["VSCodium"]="vscodium" ["GitHub Desktop"]="github-desktop"
+        ["Godot"]="godot" ["Obsidian"]="obsidian" ["GitHub CLI"]="github-cli" ["OpenCode"]="opencode"
         ["KeePassXC"]="keepassxc" ["Bitwarden"]="bitwarden" ["pass"]="pass"
         ["GIMP"]="gimp" ["Krita"]="krita" ["Inkscape"]="inkscape"
         ["MPV"]="mpv" ["Amarok"]="amarok" ["Spotify"]="spotify"
-        ["Tenacity"]="tenacity" ["JamesDSP"]="jamesdsp"
+        ["JamesDSP"]="jamesdsp"
         # EasyEffects ships with its full plugin set (same set the Welcome
         # app installs): the app alone is useless without effects to load.
         # Multi-word values flow through fine — every downstream user
         # word-splits (picker echo, wc -w counts, install loop).
         ["EasyEffects"]="easyeffects calf lsp-plugins-lv2 mda.lv2 x42-plugins-lv2 zam-plugins-lv2"
-        ["MakeMKV"]="makemkv" ["Kdenlive"]="kdenlive" ["Avidemux"]="avidemux-qt" ["MKVToolNix"]="mkvtoolnix-gui"
+        ["Kdenlive"]="kdenlive"
         ["Steam"]="steam" ["Lutris"]="lutris" ["Heroic"]="heroic-games-launcher-bin"
     )
 
@@ -2258,11 +2296,16 @@ configure_extra_packages() {
     # choose repaints its draw region on start and would wipe that.
     pick_category() {
         local color="$1" label="$2"; shift 2
-        local sel line out=""
+        local sel line out="" pick_status=0
         sel=$(printf '%s\n' "$@" | gum choose --no-limit --height 12 \
             --header="-- ${label} --" --header.foreground "$color" \
             --selected-prefix "[x] " --unselected-prefix "[ ] " \
-            --selected.foreground "198") || true
+            --selected.foreground "198") || pick_status=$?
+        # A cancelled picker (Esc/Ctrl-C) returns nonzero. Signal the caller
+        # so it can keep the previous selection instead of clearing it.
+        if [[ $pick_status -ne 0 ]]; then
+            return 1
+        fi
         while IFS= read -r line; do
             [[ -n "$line" ]] && out="$out ${PKG_MAP[$line]-}"
         done <<< "$sel"
@@ -2272,48 +2315,78 @@ configure_extra_packages() {
 
     local browser social dev pass imaging music video gaming wants_lo=""
 
-    browser=$(pick_category 6 "WEB BROWSERS" \
-        "Floorp" "Firefox" "Brave" "LibreWolf" "Vivaldi" "Tor Browser" \
-        "Mullvad Browser" "Ungoogled Chromium" "FileZilla" "Helium Browser" "Zen Browser")
+    if ! browser=$(pick_category 6 "WEB BROWSERS" \
+        "Firefox" "Brave" "LibreWolf" "Vivaldi" "Helium Browser" "Zen Browser" \
+        "Microsoft Edge"); then
+        browser="${CONFIG[extra_browser]}"
+    fi
 
-    social=$(pick_category 2 "SOCIAL & COMMUNICATION" \
-        "ZapZap (WhatsApp)" "Discord" "Vesktop" "Telegram" "Ferdium (All-in-one)")
+    if ! social=$(pick_category 2 "SOCIAL & COMMUNICATION" \
+        "Discord" "Vesktop" "Equibop" "Fluxer"); then
+        social="${CONFIG[extra_social]}"
+    fi
 
-    dev=$(pick_category 5 "DEVELOPMENT TOOLS" \
-        "Hugo" "Meld (diff viewer)" "VSCodium" "GitHub Desktop")
+    if ! dev=$(pick_category 5 "DEVELOPMENT TOOLS" \
+        "Hugo" "Meld (diff viewer)" "VSCodium" "GitHub Desktop" \
+        "Godot" "Obsidian" "GitHub CLI" "OpenCode"); then
+        dev="${CONFIG[extra_dev]}"
+    fi
 
-    pass=$(pick_category 3 "PASSWORD MANAGERS" \
-        "KeePassXC" "Bitwarden" "pass")
+    if ! pass=$(pick_category 3 "PASSWORD MANAGERS" \
+        "KeePassXC" "Bitwarden" "pass"); then
+        pass="${CONFIG[extra_pass]}"
+    fi
 
-    imaging=$(pick_category 4 "CREATIVE & IMAGING" \
-        "GIMP" "Krita" "Inkscape")
+    if ! imaging=$(pick_category 4 "CREATIVE & IMAGING" \
+        "GIMP" "Krita" "Inkscape"); then
+        imaging="${CONFIG[extra_imaging]}"
+    fi
 
-    music=$(pick_category 1 "MUSIC & AUDIO" \
-        "MPV" "Amarok" "Spotify" "Tenacity" "JamesDSP" "EasyEffects")
+    if ! music=$(pick_category 1 "MUSIC & AUDIO" \
+        "MPV" "Amarok" "Spotify" "JamesDSP" "EasyEffects"); then
+        music="${CONFIG[extra_music]}"
+    fi
 
-    video=$(pick_category 2 "VIDEO EDITING" \
-        "MakeMKV" "Kdenlive" "Avidemux" "MKVToolNix")
+    if ! video=$(pick_category 2 "VIDEO EDITING" \
+        "Kdenlive"); then
+        video="${CONFIG[extra_video]}"
+    fi
 
-    gaming=$(pick_category 2 "GAMING" \
-        "Steam" "Lutris" "Heroic")
+    if ! gaming=$(pick_category 2 "GAMING" \
+        "Steam" "Lutris" "Heroic"); then
+        gaming="${CONFIG[extra_gaming]}"
+    fi
 
-    local gaming_extras=""
+    local gaming_extras="" gaming_status=0
     gaming_extras=$(printf '%s\n' "Proton runtime + overlays" "scx_lavd scheduler" \
         | gum choose --no-limit --height 2 \
             --header="-- GAMING EXTRAS (Featherlite) --" --header.foreground 6 \
             --selected-prefix "[x] " --unselected-prefix "[ ] " \
-            --selected.foreground "198") || true
+            --selected.foreground "198") || gaming_status=$?
     echo ""
-    [[ "$gaming_extras" == *"Proton runtime"* ]] && CONFIG[wants_gaming_stack]="yes"
-    [[ "$gaming_extras" == *"scx_lavd"* ]]       && CONFIG[wants_scx]="yes"
+    # Only rewrite the flags on a completed picker pass. This both clears a
+    # deselected option on a later pass and preserves the old choice when the
+    # picker is cancelled.
+    if [[ $gaming_status -eq 0 ]]; then
+        CONFIG[wants_gaming_stack]="no"
+        CONFIG[wants_scx]="no"
+        [[ "$gaming_extras" == *"Proton runtime"* ]] && CONFIG[wants_gaming_stack]="yes"
+        [[ "$gaming_extras" == *"scx_lavd"* ]]       && CONFIG[wants_scx]="yes"
+    fi
 
-    local office_sel=""
+    local office_sel="" office_status=0
     office_sel=$(printf '%s\n' "LibreOffice" | gum choose --no-limit --height 3 \
         --header="-- OFFICE --" --header.foreground 6 \
         --selected-prefix "[x] " --unselected-prefix "[ ] " \
-        --selected.foreground "198") || true
+        --selected.foreground "198") || office_status=$?
     echo ""
-    [[ "$office_sel" == "LibreOffice" ]] && wants_lo="yes"
+    if [[ $office_status -ne 0 ]]; then
+        wants_lo="${CONFIG[wants_libreoffice]}"
+    elif [[ "$office_sel" == "LibreOffice" ]]; then
+        wants_lo="yes"
+    else
+        wants_lo="no"
+    fi
 
     CONFIG[extra_browser]="$(echo $browser)"
     CONFIG[extra_social]="$(echo $social)"
@@ -2349,7 +2422,7 @@ configure_extra_packages() {
         echo ""
 
         local lang_choice=""
-        read -r -p "Enter choice (default: English US): " lang_choice < /dev/tty
+        read -r -p "Enter choice (default: English US): " lang_choice < /dev/tty || true
         [[ -z "$lang_choice" ]] && lang_choice=2
         if ! [[ "$lang_choice" =~ ^[0-9]+$ ]] || (( lang_choice < 1 || lang_choice > ${#LO_LANG_MENU[@]} )); then
             lang_choice=2
@@ -2362,7 +2435,7 @@ configure_extra_packages() {
             loc="$(locale 2>/dev/null | awk -F= '/^LANG=/{print $2}' | tr -d '"')"
             loc="${loc:-en_US}"
         elif [[ "$loc" == "CUSTOM" ]]; then
-            read -r -p "Enter locale code (examples: en_US, en_GB, fr_FR, es_MX, ru_RU, zh_CN): " loc < /dev/tty
+            read -r -p "Enter locale code (examples: en_US, en_GB, fr_FR, es_MX, ru_RU, zh_CN): " loc < /dev/tty || true
             loc="${loc:-en_US}"
             hunspell_selected=""
         fi
@@ -2390,7 +2463,7 @@ configure_extra_packages() {
     fi
     echo -e "${PURPLE}═══════════════════════════════════════════════════════════════════════${NC}"
     echo ""
-    gum input --placeholder "Press Enter to continue..." --width 50
+    gum input --placeholder "Press Enter to continue..." --width 50 || true
 }
 
 # ────────────────────────────────────────────────────────────────────────────────
@@ -2506,7 +2579,7 @@ show_main_menu() {
         for _grp in extra_browser extra_social extra_dev extra_pass extra_imaging extra_music extra_video extra_gaming; do
             [[ -n "${CONFIG[$_grp]}" ]] && (( extra_pkg_count += $(wc -w <<< "${CONFIG[$_grp]}") ))
         done
-        [[ "${CONFIG[wants_libreoffice]}" == "yes" ]] && (( extra_pkg_count++ ))
+        [[ "${CONFIG[wants_libreoffice]}" == "yes" ]] && (( ++extra_pkg_count ))
         local extra_pkg_label="None"
         [[ $extra_pkg_count -gt 0 ]] && extra_pkg_label="$extra_pkg_count selected"
 
@@ -2606,6 +2679,10 @@ validate_config() {
             errors+=("Root partition '${CONFIG[root_part]}' is not a valid block device")
         [[ -n "${CONFIG[boot_part]}" && ! -b "${CONFIG[boot_part]}" ]] && \
             errors+=("Boot partition '${CONFIG[boot_part]}' is not a valid block device")
+        [[ -n "${CONFIG[root_part]}" && "${CONFIG[root_part]}" == "${CONFIG[boot_part]}" ]] && \
+            errors+=("Root and boot/EFI partition must be different")
+        [[ "${CONFIG[uefi]}" == "yes" && -z "${CONFIG[boot_part]}" ]] && \
+            errors+=("UEFI requires an EFI System Partition (boot partition)")
     else
         [[ -z "${CONFIG[disk]}" ]] && errors+=("Disk not configured")
     fi
@@ -2623,7 +2700,7 @@ validate_config() {
             show_error "$error"
         done
         echo ""
-        gum input --placeholder "Press Enter to continue..." --width 50
+        gum input --placeholder "Press Enter to continue..." --width 50 || true
         return 1
     fi
 
@@ -2652,7 +2729,7 @@ show_summary() {
     for _grp in extra_browser extra_social extra_dev extra_pass extra_imaging extra_music extra_video extra_gaming; do
         [[ -n "${CONFIG[$_grp]}" ]] && (( _epc += $(wc -w <<< "${CONFIG[$_grp]}") ))
     done
-    [[ "${CONFIG[wants_libreoffice]}" == "yes" ]] && (( _epc++ ))
+    [[ "${CONFIG[wants_libreoffice]}" == "yes" ]] && (( ++_epc ))
     [[ $_epc -gt 0 ]] && extra_pkg_summary="$_epc selected"
 
     local firstboot_summary
@@ -2751,8 +2828,10 @@ install_extra_kernels() {
 # they go in here via the target's own pacman. Repo packages install
 # directly; AUR-only names are collected into ~/AUR-EXTRAS.txt with the
 # exact install command (AUR helpers refuse to run as root, so building
-# them inside the install chroot is not an option). Nothing here aborts
-# the install — every package is best-effort with a warning.
+# them inside the install chroot is not an option). OpenCode is the one
+# exception: it uses its upstream curl installer, run as the new user so
+# the binary lands in that user's home. Nothing here aborts the install —
+# every package is best-effort with a warning.
 install_extra_software() {
     local pkgs="${CONFIG[extra_browser]} ${CONFIG[extra_social]} ${CONFIG[extra_dev]}"
     pkgs+=" ${CONFIG[extra_pass]} ${CONFIG[extra_imaging]} ${CONFIG[extra_music]} ${CONFIG[extra_video]} ${CONFIG[extra_gaming]}"
@@ -2765,10 +2844,18 @@ install_extra_software() {
     # service land in setup_gaming_tuning.
     [[ "${CONFIG[wants_scx]}" == "yes" ]] && pkgs+=" scx-scheds"
     local aur_left=""
+    local wants_opencode="no"
     local p
     # shellcheck disable=SC2086
     for p in $pkgs; do
         [[ -z "$p" ]] && continue
+        # OpenCode is installed by its upstream curl script, not pacman, even
+        # though an official repo package now exists. The picker still stores
+        # the plain "opencode" token so the selection summary stays readable.
+        if [[ "$p" == "opencode" ]]; then
+            wants_opencode="yes"
+            continue
+        fi
         if arch-chroot "$MOUNTPOINT" pacman -Si "$p" >/dev/null 2>&1; then
             arch-chroot "$MOUNTPOINT" pacman -S --needed --noconfirm "$p" \
                 || show_warning "Extra package $p failed — continuing"
@@ -2776,6 +2863,15 @@ install_extra_software() {
             aur_left+=" $p"
         fi
     done
+    if [[ "$wants_opencode" == "yes" ]]; then
+        # Run as the new user so the binary lands in ~/.opencode/bin and the
+        # installer can update that user's shell rc files. pipefail keeps a
+        # failed download from being masked by bash exiting 0 on empty input.
+        show_info "Installing OpenCode via upstream installer as ${CONFIG[username]}"
+        arch-chroot "$MOUNTPOINT" su - "${CONFIG[username]}" -c \
+            'set -o pipefail; curl -fsSL https://opencode.ai/v2/install | bash' \
+            || show_warning "OpenCode install failed — continuing"
+    fi
     if [[ "${CONFIG[wants_libreoffice]}" == "yes" ]]; then
         arch-chroot "$MOUNTPOINT" pacman -S --needed --noconfirm libreoffice-fresh \
             || show_warning "libreoffice-fresh failed — continuing"
@@ -2801,6 +2897,9 @@ install_extra_software() {
     if [[ -n "$aur_left" ]]; then
         local user_home="$MOUNTPOINT/home/${CONFIG[username]}"
         echo "${CONFIG[aur_helper]:-paru} -S --needed$aur_left" > "$user_home/AUR-EXTRAS.txt"
+        arch-chroot "$MOUNTPOINT" chown "${CONFIG[username]}:${CONFIG[username]}" \
+            "/home/${CONFIG[username]}/AUR-EXTRAS.txt" 2>/dev/null \
+            || show_warning "Could not set ownership on ~/AUR-EXTRAS.txt"
         show_warning "AUR-only extras saved to ~/AUR-EXTRAS.txt — install after reboot"
     fi
 }
@@ -2862,6 +2961,7 @@ install_firstboot_wm() {
             local mbin=""
             mbin=$(ls "$MOUNTPOINT/usr/bin/" 2>/dev/null | grep -i "^mango" | head -n1)
             if [[ -n "$mbin" ]]; then
+                mkdir -p "$MOUNTPOINT/usr/share/wayland-sessions"
                 cat > "$MOUNTPOINT/usr/share/wayland-sessions/mango.desktop" << MANGOSESSIONEOF
 [Desktop Entry]
 Name=Mango
@@ -3200,6 +3300,13 @@ format_partitions() {
 
     [[ -b "$root_device" ]] || { echo "ERROR: root device '$root_device' is not a block device"; return 1; }
 
+    # Never format one device as both the ESP/boot partition and the root
+    # filesystem — the second mkfs would destroy the first filesystem.
+    if [[ -n "${CONFIG[boot_part]}" && "${CONFIG[root_part]}" == "${CONFIG[boot_part]}" ]]; then
+        echo "ERROR: root and boot/EFI partitions must be different"
+        return 1
+    fi
+
     # Format boot partition (skipped for BIOS encrypted boot or when reusing existing EFI)
     if [[ -n "${CONFIG[boot_part]}" ]]; then
         [[ -b "${CONFIG[boot_part]}" ]] || { echo "ERROR: boot_part '${CONFIG[boot_part]}' is not a block device"; return 1; }
@@ -3433,6 +3540,11 @@ install_base_system() {
         # It gets installed by featherlite-snapper-init on first boot instead.
         stdbuf -oL -eL pacstrap -K "$MOUNTPOINT" --noconfirm snapper limine-snapper-sync 2>/dev/null || \
             show_warning "Some Btrfs snapshot packages failed — continuing"
+        # Provides the btrfs-overlayfs / sd-btrfs-overlayfs mkinitcpio hooks
+        # used below. Kept in its own transaction so a missing hook package
+        # cannot take snapper and limine-snapper-sync down with it.
+        stdbuf -oL -eL pacstrap -K "$MOUNTPOINT" --noconfirm limine-mkinitcpio-hook 2>/dev/null || \
+            show_warning "limine-mkinitcpio-hook failed — snapshot boot entries may not work"
     fi
 
     genfstab -U "$MOUNTPOINT" >> "$MOUNTPOINT/etc/fstab"
@@ -3601,13 +3713,22 @@ EOF
         if [[ "${CONFIG[filesystem]}" == "btrfs" ]]; then
             # Snapshot booting needs the overlay hook (provided by
             # limine-mkinitcpio-hook): without it a snapshot entry boots
-            # read-only or not at all.
-            sed -i 's/ filesystems/ filesystems sd-btrfs-overlayfs/' "$MOUNTPOINT/etc/mkinitcpio.conf"
+            # read-only or not at all. Only add the hook when the package
+            # actually installed; a missing hook makes mkinitcpio fail.
+            if [[ -f "$MOUNTPOINT/usr/lib/initcpio/install/sd-btrfs-overlayfs" ]]; then
+                sed -i 's/ filesystems/ filesystems sd-btrfs-overlayfs/' "$MOUNTPOINT/etc/mkinitcpio.conf"
+            else
+                show_warning "sd-btrfs-overlayfs hook missing — snapshot boot entries disabled"
+            fi
         fi
         arch-chroot "$MOUNTPOINT" mkinitcpio -P
     elif [[ "${CONFIG[filesystem]}" == "btrfs" ]]; then
         # Same overlay hook for the stock (udev-style) HOOKS line.
-        sed -i 's/ filesystems/ filesystems btrfs-overlayfs/' "$MOUNTPOINT/etc/mkinitcpio.conf"
+        if [[ -f "$MOUNTPOINT/usr/lib/initcpio/install/btrfs-overlayfs" ]]; then
+            sed -i 's/ filesystems/ filesystems btrfs-overlayfs/' "$MOUNTPOINT/etc/mkinitcpio.conf"
+        else
+            show_warning "btrfs-overlayfs hook missing — snapshot boot entries disabled"
+        fi
         arch-chroot "$MOUNTPOINT" mkinitcpio -P
     fi
 }
@@ -3747,12 +3868,16 @@ install_bootloader() {
             echo "ERROR: BOOTX64.EFI missing from the limine package"
             return 1
         fi
-        # Plus a named NVRAM entry where firmware allows it. The ESP is
-        # always partition 1 in auto mode; derive it for manual layouts.
-        local esp_part="${CONFIG[boot_part]#${CONFIG[disk]}}"
+        # Plus a named NVRAM entry where firmware allows it. Derive both the
+        # ESP's parent disk and partition number from boot_part: in manual
+        # dual-boot layouts the ESP can live on a different disk than root.
+        local esp_disk="${CONFIG[disk]}" esp_parent=""
+        esp_parent=$(lsblk -no PKNAME "${CONFIG[boot_part]}" 2>/dev/null | head -1)
+        [[ -n "$esp_parent" ]] && esp_disk="/dev/${esp_parent#/dev/}"
+        local esp_part="${CONFIG[boot_part]#${esp_disk}}"
         esp_part="${esp_part#p}"
         [[ "$esp_part" =~ ^[0-9]+$ ]] || esp_part=1
-        arch-chroot "$MOUNTPOINT" efibootmgr --create             --disk "${CONFIG[disk]}" --part "$esp_part"             --label "Featherlite"             --loader /EFI/BOOT/BOOTX64.EFI 2>/dev/null             || show_warning "NVRAM boot entry failed — the fallback EFI path still boots on most firmware"
+        arch-chroot "$MOUNTPOINT" efibootmgr --create             --disk "$esp_disk" --part "$esp_part"             --label "Featherlite"             --loader /EFI/BOOT/BOOTX64.EFI 2>/dev/null             || show_warning "NVRAM boot entry failed — the fallback EFI path still boots on most firmware"
     else
         # BIOS: stage onto the ext4 /boot partition + MBR of the disk.
         # Runs in chroot so the target's limine version deploys itself.
@@ -3847,7 +3972,12 @@ SNAPCFG
 #!/bin/bash
 # Install snap-pac now — its pacman hooks will fire on the NEXT package operation,
 # which is the first real user-initiated install, not during system setup.
-pacman -S --needed --noconfirm snap-pac
+# If the network is not up yet, fail without touching the marker so the
+# enabled service retries on the next boot.
+if ! pacman -S --needed --noconfirm snap-pac; then
+    echo "WARNING: could not install snap-pac — will retry on next boot"
+    exit 1
+fi
 systemctl enable --now snapper-timeline.timer
 systemctl enable --now snapper-cleanup.timer
 # Snapshot boot entries for Limine (warns instead of failing: the main
@@ -3863,7 +3993,8 @@ SNAPINIT
 [Unit]
 Description=Initialize Snapper timers on first boot (Featherlite Linux)
 ConditionPathExists=!/var/lib/featherlite-snapper-initialized
-After=sysinit.target local-fs.target
+After=sysinit.target local-fs.target network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot
@@ -3969,12 +4100,15 @@ install_graphics() {
     if [[ "$needs_nvidia_config" == "yes" ]]; then
         sed -i 's/^MODULES=(\(.*\))/MODULES=(\1 nvidia nvidia_modeset nvidia_uvm nvidia_drm)/' "$MOUNTPOINT/etc/mkinitcpio.conf"
         sed -i 's/MODULES=( /MODULES=(/' "$MOUNTPOINT/etc/mkinitcpio.conf"
-        arch-chroot "$MOUNTPOINT" mkinitcpio -P
-        # Kernel parameters live in limine.conf now (no /etc/default/grub):
-        # stash them where write_limine_conf picks them up, then rewrite it
-        # (install_bootloader already ran earlier in the step order).
-        echo "nvidia_drm.modeset=1 nvidia_drm.fbdev=1" > "$MOUNTPOINT/etc/limine-cmdline-extra"
-        write_limine_conf || show_warning "Could not refresh limine.conf with NVIDIA parameters"
+        if arch-chroot "$MOUNTPOINT" mkinitcpio -P; then
+            # Kernel parameters live in limine.conf now (no /etc/default/grub):
+            # stash them where write_limine_conf picks them up, then rewrite it
+            # (install_bootloader already ran earlier in the step order).
+            echo "nvidia_drm.modeset=1 nvidia_drm.fbdev=1" > "$MOUNTPOINT/etc/limine-cmdline-extra"
+            write_limine_conf || show_warning "Could not refresh limine.conf with NVIDIA parameters"
+        else
+            show_warning "mkinitcpio failed after NVIDIA setup — check the driver/initramfs after reboot"
+        fi
     fi
 }
 
@@ -4100,6 +4234,7 @@ EOF
 [Unit]
 Description=Featherlite sched-ext scheduler (scx_lavd)
 ConditionPathIsDirectory=/sys/kernel/sched_ext
+ConditionPathExists=/usr/bin/scx_lavd
 
 [Service]
 Type=simple
@@ -4119,12 +4254,15 @@ EOF
 setup_swap_system() {
     case "${CONFIG[swap]}" in
         "zram")
-            arch-chroot "$MOUNTPOINT" pacman -S --noconfirm zram-generator
-            cat > "$MOUNTPOINT/etc/systemd/zram-generator.conf" << EOF
+            if arch-chroot "$MOUNTPOINT" pacman -S --needed --noconfirm zram-generator; then
+                cat > "$MOUNTPOINT/etc/systemd/zram-generator.conf" << EOF
 [zram0]
 zram-size = ram / 2
 compression-algorithm = ${CONFIG[swap_algo]}
 EOF
+            else
+                show_warning "zram-generator failed to install — skipping zram configuration"
+            fi
             ;;
         "file")
             if [[ "${CONFIG[filesystem]}" == "btrfs" ]]; then
