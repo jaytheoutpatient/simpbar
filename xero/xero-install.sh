@@ -12,9 +12,9 @@
 # License: GPL-3.0
 #
 # Featherlite system installer (maintained inside the simpbar repo): base
-# system + first-boot WM staging (the full desktop still comes from the
-# simpbar installer, auto-opened on first login), Limine bootloader instead
-# of GRUB. Base-system flow otherwise unchanged from upstream v2.0.0.
+# system + first-boot WM staging (the desktop-shell chooser auto-opens on
+# first login), Limine bootloader instead of GRUB. Base-system flow
+# otherwise unchanged from upstream v2.0.0.
 
 set -Eeuo pipefail
 
@@ -138,8 +138,8 @@ CONFIG[extra_kernel]=""
 CONFIG[play_invaders]="off"
 # First-boot WM (Hyprland/MangoWM + terminal): chosen here, staged by
 # install_firstboot_wm after the user exists. Phase 1 installs ONLY the WM,
-# its portal and the terminal — the full desktop still comes from install.sh,
-# which phase 1 auto-opens in the terminal on first graphical login.
+# its portal and the terminal — the first-boot terminal then offers a shell
+# chooser (Simpbar, Event Horizon, Noctalia, or Dank Material Shell).
 # "none" keeps base-only behavior (no trigger files written at all).
 # A full desktop environment (GNOME/KDE) is mutually exclusive with this:
 # DEs use gdm/plasmalogin, WMs use ly.
@@ -381,7 +381,7 @@ show_header() {
         --align center --width "$box_width" --margin "0 2" --padding "1 2" \
         "✨ $SCRIPT_NAME v$VERSION ✨" \
         "" \
-        "Installs a base Featherlite system (first-boot WM + installer auto-launch)," \
+        "Installs a base Featherlite system (first-boot WM + shell chooser auto-launch)," \
         "with more configuration options than the ISO installer." \
         "For experienced Arch/Linux users. NOT beginner-friendly."
 }
@@ -2210,15 +2210,15 @@ select_firstboot_wm() {
 
     gum style --foreground 245 --margin "0 2" \
         "Phase 1 installs only a window manager + a terminal." \
-        "On first login the terminal opens with the simpbar" \
-        "installer running — that is what builds the desktop." \
+        "On first login the terminal opens with a chooser for" \
+        "Simpbar, Event Horizon, Noctalia, or Dank Material Shell." \
         "Choosing a WM clears any selected desktop environment."
     echo ""
 
     local options=(
         "none      │ Base system only (no auto-launch — run install.sh yourself)"
-        "hyprland  │ Hyprland (terminal auto-opens the installer on login)"
-        "mango     │ MangoWM (terminal auto-opens the installer on login)"
+        "hyprland  │ Hyprland (terminal opens the shell chooser on login)"
+        "mango     │ MangoWM (terminal opens the shell chooser on login)"
     )
 
     local selection="" status=0
@@ -2619,7 +2619,7 @@ show_main_menu() {
             --align center --width "$box_width" --margin "0 2" --padding "1 2" \
             "✨ $SCRIPT_NAME v$VERSION ✨" \
             "" \
-            "Installs a base Featherlite system (first-boot WM + installer auto-launch)," \
+            "Installs a base Featherlite system (first-boot WM + shell chooser auto-launch)," \
             "with more configuration options than the ISO installer." \
             "For experienced Arch/Linux users. NOT beginner-friendly."
 
@@ -2845,7 +2845,7 @@ show_summary() {
     firstboot_summary=$(firstboot_wm_label)
     if [[ "${CONFIG[desktop_env]}" == "none" ]]; then
         if [[ "${CONFIG[firstboot_wm]}" != "none" ]]; then
-            firstboot_summary+=" (installer auto-opens on login)"
+            firstboot_summary+=" (shell chooser opens on login)"
         else
             firstboot_summary+=" — run install.sh yourself post-reboot"
         fi
@@ -3152,19 +3152,19 @@ install_desktop_environment() {
     fi
 }
 # ────────────────────────────────────────────────────────────────────────────────
-# FIRST-BOOT WM STAGING (packages + auto-launch trigger, nothing built)
+# FIRST-BOOT WM STAGING (packages + shell chooser trigger, nothing built)
 # ────────────────────────────────────────────────────────────────────────────────
 # Installs the chosen WM, its portal and the terminal into the target,
-# then writes the trigger that opens install.sh on first graphical login:
-# a WM autostart stub calling /usr/local/bin/simpbar-firstboot.
+# then writes the trigger that opens the desktop-shell chooser on first
+# graphical login: a WM autostart stub calling /usr/local/bin/simpbar-firstboot.
 #
 # Exactly-once mechanics (install.sh merges configs, never deletes, so the
 # trigger must clean up after itself):
 #   * every stub file carries a `# simpbar-firstboot stub` marker;
-#   * the launcher fires the installer while no done-file exists;
-#   * the first run WITH the done-file present (written by install.sh on
-#     success — including a manual TTY run before any graphical login)
-#     removes every marker-bearing stub and exits silently.
+#   * the launcher fires the shell chooser while no done-file exists;
+#   * the first run WITH the done-file present (written when the chosen shell
+#     install succeeds — including a manual TTY run before any graphical
+#     login) removes every marker-bearing stub and exits silently.
 # A user who never wants the auto-launch just runs
 # `touch ~/.config/simpbar/.firstboot-done` once.
 #
@@ -3239,11 +3239,11 @@ MANGOSESSIONEOF
 
     cat > "$MOUNTPOINT/usr/local/bin/simpbar-firstboot" << 'FIRSTBOOTEOF'
 #!/bin/sh
-# Featherlite first-boot: open the simpbar desktop installer in the user's
-# terminal. Fires on every graphical login UNTIL install.sh records success
-# (~/.config/simpbar/.firstboot-done); the first run past that point
-# removes the stub autostart files (marker-checked below, so real configs
-# are never touched) and exits silently. To opt out without installing:
+# Featherlite first-boot: open the desktop-shell chooser in the user's
+# terminal. Fires on every graphical login until the selected shell is
+# installed and records success (~/.config/simpbar/.firstboot-done); the
+# first run past that point removes the stub autostart files (marker-checked
+# below, so real configs are never touched) and exits silently. To opt out:
 # touch ~/.config/simpbar/.firstboot-done
 # Everything below logs to ~/.cache/simpbar-firstboot.log — autostart
 # failures are otherwise invisible (no terminal exists yet to show them).
@@ -3254,9 +3254,8 @@ MARKER="simpbar-firstboot stub"
 DONE="$HOME/.config/simpbar/.firstboot-done"
 if [ -f "$DONE" ]; then
     # Done: retract the stubs (only files still carrying our marker) and go
-    # quiet. The mango stubs share their paths with the real config, which
-    # lacks the marker after install.sh overwrites it — grep keeps us honest.
-    # Same for hyprland.lua: install.sh deploys the real one over the stub.
+    # quiet. The shell chooser overwrites the stubs without the marker, so
+    # those real configs are left alone.
     if [ -f "$HOME/.config/hypr/hyprland.lua" ] && grep -q "$MARKER" "$HOME/.config/hypr/hyprland.lua" 2>/dev/null; then
         rm -f "$HOME/.config/hypr/hyprland.lua"
         rmdir "$HOME/.config/hypr" 2>/dev/null || true
@@ -3279,20 +3278,128 @@ TERM_BIN="$(cat "$HOME/.config/simpbar/terminal-choice" 2>/dev/null)"
 [ -n "$TERM_BIN" ] || TERM_BIN="foot"
 echo "firstboot start $(date) term=$TERM_BIN"
 if ! command -v "$TERM_BIN" >/dev/null 2>&1; then
-    echo "terminal $TERM_BIN not found — cannot open installer"
+    echo "terminal $TERM_BIN not found — cannot open shell chooser"
     exit 0
 fi
-INSTALL_CMD='curl -sSL https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/install.sh | bash'
+SHELL_CHOICE_CMD='/usr/local/bin/simpbar-shell-choice'
 if [ "$TERM_BIN" = "kitty" ]; then
-    exec "$TERM_BIN" bash -c "$INSTALL_CMD; exec bash"
+    exec "$TERM_BIN" bash -c "$SHELL_CHOICE_CMD; exec bash"
 elif [ "$TERM_BIN" = "wezterm" ]; then
-    exec wezterm start -- bash -c "$INSTALL_CMD; exec bash"
+    exec wezterm start -- bash -c "$SHELL_CHOICE_CMD; exec bash"
 else
-    exec "$TERM_BIN" -e bash -c "$INSTALL_CMD; exec bash"
+    exec "$TERM_BIN" -e bash -c "$SHELL_CHOICE_CMD; exec bash"
 fi
 FIRSTBOOTEOF
+    cat > "$MOUNTPOINT/usr/local/bin/simpbar-shell-choice" << 'SHELLCHOICE'
+#!/bin/bash
+# Featherlite first-boot shell chooser. Runs inside the terminal opened by
+# simpbar-firstboot and installs the chosen desktop shell.
+set -u
+
+TERM_BIN="$(cat "$HOME/.config/simpbar/terminal-choice" 2>/dev/null || true)"
+[ -n "$TERM_BIN" ] || TERM_BIN="foot"
+
+mark_done() {
+    mkdir -p "$HOME/.config/simpbar"
+    touch "$HOME/.config/simpbar/.firstboot-done"
+}
+
+# Replace the first-boot autostart stub with a minimal real WM config that
+# starts the chosen shell. The stubs carry a marker; these files do not, so
+# simpbar-firstboot's later cleanup leaves them alone.
+set_autostart() {
+    local cmd="$1"
+    if [ -f "$HOME/.config/mango/config.conf" ]; then
+        mkdir -p "$HOME/.config/mango/cfg" || return 1
+        cat > "$HOME/.config/mango/config.conf" << EOF
+source=~/.config/mango/cfg/autostart.conf
+bind=SUPER,Return,spawn,$TERM_BIN
+EOF
+        cat > "$HOME/.config/mango/cfg/autostart.conf" << EOF
+exec_once = $cmd
+EOF
+    else
+        mkdir -p "$HOME/.config/hypr" || return 1
+        cat > "$HOME/.config/hypr/hyprland.lua" << EOF
+hl.on("hyprland.start", function()
+    hl.exec_cmd("$cmd")
+end)
+hl.bind("SUPER + Return", hl.dsp.exec_cmd("$TERM_BIN"))
+EOF
+        cat > "$HOME/.config/hypr/hyprland.conf" << EOF
+exec-once = $cmd
+bind = SUPER, Return, exec, $TERM_BIN
+EOF
+    fi
+}
+
+run_installer() {
+    local choice="$1"
+    case "$choice" in
+        simpbar)
+            echo "Installing Simpbar..."
+            curl -sSL https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/install.sh | bash
+            ;;
+        horizon)
+            local src="$HOME/.local/src/Event-Horizon"
+            mkdir -p "$HOME/.local/src"
+            if [ -d "$src/.git" ]; then
+                git -C "$src" pull --ff-only || true
+            else
+                git clone https://github.com/Event-Horizon-desktop-environment/Event-Horizon.git "$src" || return 1
+            fi
+            ( cd "$src" && ./build.sh ) || return 1
+            set_autostart horizon || return 1
+            mark_done
+            echo "Event Horizon installed. Log out and back in to start it."
+            ;;
+        noctalia)
+            sudo pacman -S --needed --noconfirm noctalia || return 1
+            set_autostart noctalia || return 1
+            mark_done
+            echo "Noctalia installed. Log out and back in to start it."
+            ;;
+        dms)
+            sudo pacman -S --needed --noconfirm dux-shell || return 1
+            set_autostart "dms run" || return 1
+            mark_done
+            echo "Dank Material Shell (Dux) installed. Log out and back in to start it."
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+while true; do
+    clear 2>/dev/null || true
+    echo "=============================================="
+    echo "        Featherlite Desktop Shell"
+    echo "=============================================="
+    echo ""
+    echo "  1) Simpbar"
+    echo "  2) Event Horizon"
+    echo "  3) Noctalia"
+    echo "  4) Dank Material Shell (Dux)"
+    echo ""
+    read -r -p "Choose a shell [1-4]: " choice
+    case "$choice" in
+        1) run_installer simpbar; break ;;
+        2) run_installer horizon; break ;;
+        3) run_installer noctalia; break ;;
+        4) run_installer dms; break ;;
+        *) echo "Invalid choice."; sleep 1 ;;
+    esac
+done
+
+echo ""
+echo "Press Enter to close this shell."
+read -r _
+SHELLCHOICE
     chmod 755 "$MOUNTPOINT/usr/local/bin/simpbar-firstboot" 2>/dev/null \
         || { show_warning "/usr/local/bin/simpbar-firstboot not installed"; echo "WARN: simpbar-firstboot not installed" >> "$th/firstboot-install.log"; }
+    chmod 755 "$MOUNTPOINT/usr/local/bin/simpbar-shell-choice" 2>/dev/null \
+        || { show_warning "simpbar-shell-choice not installed"; echo "WARN: simpbar-shell-choice not installed" >> "$th/firstboot-install.log"; }
 
     # ── 4. WM autostart stubs (marker-bearing, retracted above) ─────
     if [[ "${CONFIG[firstboot_wm]}" == "mango" ]]; then
@@ -3304,14 +3411,14 @@ FIRSTBOOTEOF
         # (same filename merge).
         mkdir -p "$th/.config/mango/cfg"
         cat > "$th/.config/mango/config.conf" << MANGOCONFSTUBEOF
-# simpbar-firstboot stub — launches the desktop installer once, then
+# simpbar-firstboot stub — opens the shell chooser once, then
 # retracts itself (see /usr/local/bin/simpbar-firstboot). Overwritten by
 # the real config when install.sh runs.
 source=~/.config/mango/cfg/autostart.conf
 bind=SUPER,Return,spawn,${CONFIG[firstboot_term]}
 MANGOCONFSTUBEOF
         cat > "$th/.config/mango/cfg/autostart.conf" << 'MANGOSTUBEOF'
-# simpbar-firstboot stub — launches the desktop installer once, then
+# simpbar-firstboot stub — opens the shell chooser once, then
 # retracts itself (see /usr/local/bin/simpbar-firstboot). Overwritten by
 # the real config when install.sh runs.
 exec_once = /usr/local/bin/simpbar-firstboot
@@ -3326,7 +3433,7 @@ MANGOSTUBEOF
         # that install.sh deploys has no marker and is left alone).
         mkdir -p "$th/.config/hypr"
         cat > "$th/.config/hypr/hyprland.lua" << HYPRLUASTUBEOF
--- simpbar-firstboot stub — launches the desktop installer once, then
+-- simpbar-firstboot stub — opens the shell chooser once, then
 -- retracts itself (see /usr/local/bin/simpbar-firstboot). Overwritten by
 -- the real config when install.sh runs.
 hl.on("hyprland.start", function()
@@ -3335,7 +3442,7 @@ end)
 hl.bind("SUPER + Return", hl.dsp.exec_cmd("${CONFIG[firstboot_term]}"))
 HYPRLUASTUBEOF
         cat > "$th/.config/hypr/hyprland.conf" << HYPRCONFSTUBEOF
-# simpbar-firstboot stub — launches the desktop installer once, then
+# simpbar-firstboot stub — opens the shell chooser once, then
 # retracts itself (see /usr/local/bin/simpbar-firstboot).
 exec-once = /usr/local/bin/simpbar-firstboot
 bind = SUPER, Return, exec, ${CONFIG[firstboot_term]}
@@ -3344,7 +3451,7 @@ HYPRCONFSTUBEOF
 
     arch-chroot "$MOUNTPOINT" chown -R "$tu:$tu" "/home/$tu" 2>/dev/null \
         || { show_warning "Could not chown home dir — check ownership after reboot"; echo "WARN: chown home failed" >> "$th/firstboot-install.log"; }
-    show_success "First-boot trigger staged — installer auto-opens on login"
+    show_success "First-boot trigger staged — shell chooser opens on login"
     return 0
 }
 
@@ -3438,8 +3545,8 @@ perform_installation() {
             "$_fb_done + terminal staged for first boot." \
             "" \
             "Remove the installation media and reboot, log in" \
-            "via ly — a terminal opens with the simpbar" \
-            "desktop installer running." \
+            "via ly — a terminal opens with the desktop-shell" \
+            "chooser running." \
             "" \
             "If it doesn't open, run post-reboot:" \
             "  curl -sSL https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/install.sh | bash"
