@@ -2378,6 +2378,7 @@ configure_extra_packages() {
         ["EasyEffects"]="easyeffects calf lsp-plugins-lv2 mda.lv2 x42-plugins-lv2 zam-plugins-lv2"
         ["Kdenlive"]="kdenlive"
         ["Steam"]="steam" ["Lutris"]="lutris" ["Heroic"]="heroic-games-launcher-bin"
+        ["DOSBox-X"]="dosbox-x" ["RetroArch"]="retroarch"
     )
 
     # Checkbox picker for one category; echoes chosen package names. Header
@@ -2442,7 +2443,8 @@ configure_extra_packages() {
     fi
 
     if ! gaming=$(pick_category 2 "GAMING" \
-        "Steam" "Lutris" "Heroic"); then
+        "Steam" "Lutris" "Heroic" \
+        "DOSBox-X" "RetroArch"); then
         gaming="${CONFIG[extra_gaming]}"
     fi
 
