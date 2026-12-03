@@ -2059,6 +2059,7 @@ select_extra_kernel() {
     gum style --foreground 220 --bold --border normal --border-foreground 220 \
         --align left --margin "0 2" --padding "0 1" \
         "These kernels install ALONGSIDE the default linux kernel." \
+        "The first extra kernel selected becomes the Limine default boot entry." \
         "Do NOT select too many — each takes ~100 MB on the boot partition."
     echo ""
 
@@ -3941,9 +3942,29 @@ write_limine_conf() {
         ucode="    module_path: boot():/amd-ucode.img"$'\n'
     fi
 
+    # Default to the first selected extra kernel that actually installed.
+    # Entries are written base-first, so its index must include the base
+    # entry and the base fallback image when present. With no available
+    # extra kernel, the base kernel remains entry 1.
+    local default_entry=1
+    local base_entries=0
+    if [[ -f "$boot_mnt/vmlinuz-linux" ]]; then
+        base_entries=1
+        [[ -f "$boot_mnt/initramfs-linux-fallback.img" ]] && base_entries=2
+    fi
+    local _def_k
+    # shellcheck disable=SC2086
+    for _def_k in ${CONFIG[extra_kernel]}; do
+        [[ "$_def_k" == *-headers ]] && continue
+        if [[ -f "$boot_mnt/vmlinuz-$_def_k" ]]; then
+            default_entry=$((base_entries + 1))
+            break
+        fi
+    done
+
     {
         echo "timeout: 5"
-        echo "default_entry: 1"
+        echo "default_entry: $default_entry"
         # Menu footer branding — simpbar-config's Boot tab picks this up as
         # its default and restyles it (colors/wallpaper) on demand.
         echo "interface_branding: Featherlite"
