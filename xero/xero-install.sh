@@ -3007,6 +3007,33 @@ install_extra_software() {
     fi
 }
 
+# GNOME default terminal: Ptyxis ships no system default of its own, so set
+# it with a system dconf default. User overrides still win, and this applies
+# to every account created on the installed system.
+setup_gnome_default_terminal() {
+    local profile="$MOUNTPOINT/etc/dconf/profile/user"
+    local keyfile="$MOUNTPOINT/etc/dconf/db/local.d/00-gnome-default-terminal"
+
+    mkdir -p "$MOUNTPOINT/etc/dconf/profile" "$MOUNTPOINT/etc/dconf/db/local.d"
+    if [[ -f "$profile" ]]; then
+        grep -qxF 'system-db:local' "$profile" || printf 'system-db:local\n' >> "$profile"
+    else
+        printf 'user-db:user\nsystem-db:local\n' > "$profile"
+    fi
+
+    cat > "$keyfile" << 'EOF'
+[org/gnome/desktop/default-applications/terminal]
+exec='ptyxis'
+exec-arg='--'
+EOF
+
+    if arch-chroot "$MOUNTPOINT" dconf update 2>/dev/null; then
+        show_success "Ptyxis set as the default GNOME terminal"
+    else
+        show_warning "Could not apply the default GNOME terminal setting"
+    fi
+}
+
 # Full desktop environments are the alternative to the first-boot WM path:
 # GNOME uses GDM, KDE Plasma uses plasmalogin, and ly stays exclusive to
 # Hyprland/MangoWM. Only one display manager is enabled at a time; on any
@@ -3017,10 +3044,16 @@ install_desktop_environment() {
     local de_label="GNOME"
     local dm_unit="gdm.service"
     local -a de_pkgs=(gnome gdm)
+    local -a de_extras=(
+        extension-manager gnome-software ptyxis
+        gnome-shell-extension-blur-my-shell
+        gnome-shell-extension-ubuntu-dock-git
+    )
     if [[ "${CONFIG[desktop_env]}" == "kde" ]]; then
         de_label="KDE Plasma"
         dm_unit="plasmalogin.service"
         de_pkgs=(plasma-meta plasma-login-manager)
+        de_extras=(konsole)
     fi
 
     show_info "Installing $de_label..."
@@ -3032,6 +3065,27 @@ install_desktop_environment() {
         arch-chroot "$MOUNTPOINT" systemctl enable ly@tty1 2>/dev/null \
             || show_warning "Could not re-enable ly@tty1"
         return 0
+    fi
+
+    # Keep the optional desktop extras separate from the core DE transaction:
+    # one missing extension should not take the whole desktop down with it.
+    if [[ ${#de_extras[@]} -gt 0 ]]; then
+        if ! arch-chroot "$MOUNTPOINT" pacman -S --needed --noconfirm "${de_extras[@]}"; then
+            show_warning "$de_label extra packages failed — retrying per package"
+            local p
+            for p in "${de_extras[@]}"; do
+                arch-chroot "$MOUNTPOINT" pacman -S --needed --noconfirm "$p" \
+                    || show_warning "Could not install $p"
+            done
+        fi
+    fi
+
+    if [[ "${CONFIG[desktop_env]}" == "gnome" ]]; then
+        if [[ -x "$MOUNTPOINT/usr/bin/ptyxis" ]]; then
+            setup_gnome_default_terminal
+        else
+            show_warning "Ptyxis is missing — default GNOME terminal unchanged"
+        fi
     fi
 
     # Exactly one display manager may own tty1. ly is the WM/base path.
