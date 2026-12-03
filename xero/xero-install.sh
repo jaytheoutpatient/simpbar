@@ -2437,7 +2437,7 @@ configure_extra_packages() {
         music="${CONFIG[extra_music]}"
     fi
 
-    if ! video=$(pick_category 2 "VIDEO EDITING" \
+    if ! video=$(pick_category 2 "CONTENT CREATION" \
         "Kdenlive"); then
         video="${CONFIG[extra_video]}"
     fi
