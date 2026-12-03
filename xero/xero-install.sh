@@ -2064,9 +2064,13 @@ select_extra_kernel() {
 
     local options=(
         "None"
-        "linux-cachyos    │ CachyOS optimized kernel  (Chaotic-AUR)"
-        "linux-cachyos-rc │ CachyOS RC kernel — testing, may break GPU/boot (Chaotic-AUR)"
-        "linux-lts        │ Long Term Support kernel   (official repos)"
+        "linux-cachyos      │ CachyOS optimized kernel  (Chaotic-AUR)"
+        "linux-cachyos-rc   │ CachyOS RC kernel — testing, may break GPU/boot (Chaotic-AUR)"
+        "linux-cachyos-bore │ CachyOS BORE kernel — gaming/desktop responsiveness (Chaotic-AUR)"
+        "linux-cachyos-lts  │ CachyOS LTS kernel — optimized long-term stability (Chaotic-AUR)"
+        "linux-lts          │ Long Term Support kernel   (official repos)"
+        "linux-zen          │ Linux Zen — desktop/gaming responsiveness (official repos)"
+        "linux-hardened     │ Linux Hardened — security-focused (official repos)"
     )
 
     local selections=""
@@ -2082,11 +2086,15 @@ select_extra_kernel() {
 
     while IFS= read -r line; do
         case "$line" in
-            # RC first: its label is also a prefix-match for the stable arm
-            # below, so order matters.
-            "linux-cachyos-rc"*) CONFIG[extra_kernel]+="linux-cachyos-rc linux-cachyos-rc-headers " ;;
-            "linux-cachyos"*) CONFIG[extra_kernel]+="linux-cachyos linux-cachyos-headers " ;;
-            "linux-lts"*)     CONFIG[extra_kernel]+="linux-lts linux-lts-headers " ;;
+            # Most-specific CachyOS variants first: the plain
+            # linux-cachyos* pattern would also match rc/bore/lts.
+            "linux-cachyos-rc"*)   CONFIG[extra_kernel]+="linux-cachyos-rc linux-cachyos-rc-headers " ;;
+            "linux-cachyos-bore"*) CONFIG[extra_kernel]+="linux-cachyos-bore linux-cachyos-bore-headers " ;;
+            "linux-cachyos-lts"*)  CONFIG[extra_kernel]+="linux-cachyos-lts linux-cachyos-lts-headers " ;;
+            "linux-cachyos"*)      CONFIG[extra_kernel]+="linux-cachyos linux-cachyos-headers " ;;
+            "linux-lts"*)          CONFIG[extra_kernel]+="linux-lts linux-lts-headers " ;;
+            "linux-zen"*)          CONFIG[extra_kernel]+="linux-zen linux-zen-headers " ;;
+            "linux-hardened"*)     CONFIG[extra_kernel]+="linux-hardened linux-hardened-headers " ;;
         esac
     done <<< "$selections"
 
@@ -2635,19 +2643,22 @@ show_main_menu() {
         fi
 
         local kernel_label="None"
-        # Built from parts: a plain substring test for "linux-cachyos"
-        # would also match "linux-cachyos-rc", so test RC first and test
-        # stable against the string with RC removed.
+        # Build from exact package tokens: substring checks would confuse
+        # linux-cachyos with its rc/bore/lts variants.
         local _kl_parts=()
-        if [[ "${CONFIG[extra_kernel]}" == *"linux-cachyos-rc"* ]]; then
-            _kl_parts+=("RC")
-        fi
-        if [[ "${CONFIG[extra_kernel]//linux-cachyos-rc/}" == *"linux-cachyos"* ]]; then
-            _kl_parts+=("CachyOS")
-        fi
-        if [[ "${CONFIG[extra_kernel]}" == *"linux-lts"* ]]; then
-            _kl_parts+=("LTS")
-        fi
+        local _kl_pkg
+        # shellcheck disable=SC2086
+        for _kl_pkg in ${CONFIG[extra_kernel]}; do
+            case "$_kl_pkg" in
+                linux-cachyos)      _kl_parts+=("CachyOS") ;;
+                linux-cachyos-rc)   _kl_parts+=("CachyOS-RC") ;;
+                linux-cachyos-bore) _kl_parts+=("CachyOS-BORE") ;;
+                linux-cachyos-lts)  _kl_parts+=("CachyOS-LTS") ;;
+                linux-lts)          _kl_parts+=("LTS") ;;
+                linux-zen)          _kl_parts+=("Zen") ;;
+                linux-hardened)     _kl_parts+=("Hardened") ;;
+            esac
+        done
         if [[ ${#_kl_parts[@]} -gt 0 ]]; then
             kernel_label="${_kl_parts[*]}"
             kernel_label="${kernel_label// / + }"
