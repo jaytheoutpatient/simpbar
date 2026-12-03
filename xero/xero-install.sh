@@ -2357,7 +2357,9 @@ configure_extra_packages() {
 
     # Label -> package lookup, scoped per category below.
     declare -A PKG_MAP=(
-        ["Firefox"]="firefox" ["Brave"]="brave-bin"
+        # Firefox selection also installs the official uBlock Origin add-on.
+        ["Firefox"]="firefox firefox-ublock-origin"
+        ["Brave"]="brave-bin"
         ["LibreWolf"]="librewolf" ["Vivaldi"]="vivaldi-meta"
         ["Helium Browser"]="helium-browser-bin" ["Zen Browser"]="zen-browser-bin"
         ["Microsoft Edge"]="microsoft-edge-stable-bin"
