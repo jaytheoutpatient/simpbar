@@ -141,6 +141,10 @@ CONFIG[play_invaders]="off"
 # its portal and the terminal — the full desktop still comes from install.sh,
 # which phase 1 auto-opens in the terminal on first graphical login.
 # "none" keeps base-only behavior (no trigger files written at all).
+# A full desktop environment (GNOME/KDE) is mutually exclusive with this:
+# DEs use gdm/plasmalogin, WMs use ly.
+CONFIG[desktop_env]="none"
+CONFIG[display_manager]="ly"
 CONFIG[firstboot_wm]="none"
 CONFIG[firstboot_term]="foot"
 CONFIG[firstboot_term_e]="-e"
@@ -2092,7 +2096,7 @@ select_extra_kernel() {
 }
 
 # ────────────────────────────────────────────────────────────────────────────────
-# 14. BOTTOM-STRIP ARCADE (opt-in, experimental)
+# 15. BOTTOM-STRIP ARCADE (opt-in, experimental)
 # ────────────────────────────────────────────────────────────────────────────────
 
 select_arcade() {
@@ -2126,7 +2130,60 @@ select_arcade() {
 }
 
 # ────────────────────────────────────────────────────────────────────────────────
-# FIRST-BOOT WM (choice staged in phase 1, desktop via install.sh)
+# DESKTOP ENVIRONMENTS (GNOME/KDE + their own login manager)
+# ────────────────────────────────────────────────────────────────────────────────
+# A full DE is mutually exclusive with the first-boot WM path below: DEs
+# install gdm/plasmalogin, while the WM path uses ly + install.sh.
+
+select_desktop_environment() {
+    show_header
+    show_submenu_header "🖥️ Desktop Environment"
+    echo ""
+
+    gum style --foreground 245 --margin "0 2" \
+        "Choose a full desktop environment and its login manager." \
+        "This replaces the first-boot window-manager path (ly)."
+    echo ""
+
+    local options=(
+        "none  │ No desktop environment (use a first-boot window manager)"
+        "gnome │ GNOME + GDM"
+        "kde   │ KDE Plasma + plasmalogin"
+    )
+
+    local selection="" status=0
+    selection=$(printf '%s\n' "${options[@]}" | gum choose --height 5 \
+        --header "Desktop environment:") || status=$?
+    if [[ $status -ne 0 ]]; then
+        show_info "Desktop environment unchanged"
+        sleep 0.5
+        return 0
+    fi
+
+    case "$selection" in
+        "gnome"*)
+            CONFIG[desktop_env]="gnome"
+            CONFIG[display_manager]="gdm"
+            CONFIG[firstboot_wm]="none"
+            show_success "Desktop: GNOME + GDM (ly disabled)"
+            ;;
+        "kde"*)
+            CONFIG[desktop_env]="kde"
+            CONFIG[display_manager]="plasmalogin"
+            CONFIG[firstboot_wm]="none"
+            show_success "Desktop: KDE Plasma + plasmalogin (ly disabled)"
+            ;;
+        *)
+            CONFIG[desktop_env]="none"
+            CONFIG[display_manager]="ly"
+            show_success "Desktop: none (ly remains the login manager)"
+            ;;
+    esac
+    sleep 0.5
+}
+
+# ────────────────────────────────────────────────────────────────────────────────
+# FIRST-BOOT WINDOW MANAGER (choice staged in phase 1, desktop via install.sh)
 # ────────────────────────────────────────────────────────────────────────────────
 # Records which WM (and terminal) the installed system boots into the
 # first time. install_firstboot_wm (run in install order, after the user
@@ -2138,15 +2195,16 @@ select_arcade() {
 # doesn't, and two scripts each running where their assumptions hold is
 # the safer design).
 
-select_firstboot() {
+select_firstboot_wm() {
     show_header
-    show_submenu_header "🖥️ First-boot Desktop"
+    show_submenu_header "🖥️ First-boot Window Manager"
     echo ""
 
     gum style --foreground 245 --margin "0 2" \
-        "Phase 1 installs only the window manager + a terminal." \
+        "Phase 1 installs only a window manager + a terminal." \
         "On first login the terminal opens with the simpbar" \
-        "installer running — that is what builds the desktop."
+        "installer running — that is what builds the desktop." \
+        "Choosing a WM clears any selected desktop environment."
     echo ""
 
     local options=(
@@ -2155,21 +2213,30 @@ select_firstboot() {
         "mango     │ MangoWM (terminal auto-opens the installer on login)"
     )
 
-    local selection=""
-    selection=$(printf '%s\n' "${options[@]}" | gum choose --height 5 --header "Desktop:") || true
+    local selection="" status=0
+    selection=$(printf '%s\n' "${options[@]}" | gum choose --height 5 --header "Window manager:") || status=$?
+    if [[ $status -ne 0 ]]; then
+        show_info "Window manager unchanged"
+        sleep 0.5
+        return 0
+    fi
 
     case "$selection" in
         "hyprland"*)
             CONFIG[firstboot_wm]="hyprland"
-            show_success "First-boot: Hyprland"
+            CONFIG[desktop_env]="none"
+            CONFIG[display_manager]="ly"
+            show_success "First-boot: Hyprland (ly)"
             ;;
         "mango"*)
             CONFIG[firstboot_wm]="mango"
-            show_success "First-boot: MangoWM"
+            CONFIG[desktop_env]="none"
+            CONFIG[display_manager]="ly"
+            show_success "First-boot: MangoWM (ly)"
             ;;
         *)
             CONFIG[firstboot_wm]="none"
-            show_success "First-boot: none (base system only)"
+            show_success "First-boot: none"
             sleep 0.5
             return
             ;;
@@ -2205,8 +2272,20 @@ select_firstboot() {
     sleep 0.5
 }
 
-# One-line summary label for the menu and the install summary.
-firstboot_label() {
+# One-line summary labels for the menu and the install summary.
+desktop_env_label() {
+    case "${CONFIG[desktop_env]}" in
+        gnome) echo "GNOME + GDM" ;;
+        kde)   echo "KDE Plasma + plasmalogin" ;;
+        *)     echo "none (ly)" ;;
+    esac
+}
+
+firstboot_wm_label() {
+    if [[ "${CONFIG[desktop_env]}" != "none" ]]; then
+        echo "not used — ${CONFIG[display_manager]} handles login"
+        return
+    fi
     case "${CONFIG[firstboot_wm]}" in
         hyprland) echo "Hyprland + ${CONFIG[firstboot_term]}" ;;
         mango)    echo "MangoWM + ${CONFIG[firstboot_term]}" ;;
@@ -2584,7 +2663,9 @@ show_main_menu() {
         [[ $extra_pkg_count -gt 0 ]] && extra_pkg_label="$extra_pkg_count selected"
 
         local firstboot_item_label
-        firstboot_item_label=$(firstboot_label)
+        firstboot_item_label=$(firstboot_wm_label)
+        local desktop_env_item_label
+        desktop_env_item_label=$(desktop_env_label)
 
         local menu_items=(
             ""
@@ -2600,10 +2681,11 @@ show_main_menu() {
             "10. AUR Helper            │ ${CONFIG[aur_helper]}"
             "11. Additional Kernel     │ $kernel_label"
             "12. Extra Packages        │ $extra_pkg_label"
-            "13. First-boot Desktop    │ $firstboot_item_label"
-            "14. Bottom-strip Arcade   │ ${CONFIG[play_invaders]}"
+            "13. Desktop Environment   │ $desktop_env_item_label"
+            "14. First-boot Window Mgr │ $firstboot_item_label"
+            "15. Bottom-strip Arcade   │ ${CONFIG[play_invaders]}"
             "──────────────────────────────────────────────"
-            "15. Start Installation"
+            "16. Start Installation"
             "0.  Exit"
         )
 
@@ -2639,9 +2721,10 @@ show_main_menu() {
             "10."*) select_aur_helper ;;
             "11."*) select_extra_kernel ;;
             "12."*) configure_extra_packages ;;
-            "13."*) select_firstboot ;;
-            "14."*) select_arcade ;;
-            "15."*)
+            "13."*) select_desktop_environment ;;
+            "14."*) select_firstboot_wm ;;
+            "15."*) select_arcade ;;
+            "16."*)
                 if validate_config; then
                     show_summary
                     local confirm_msg=""
@@ -2691,6 +2774,10 @@ validate_config() {
     [[ -z "${CONFIG[user_password]}" ]] && errors+=("User password not set")
     [[ -z "${CONFIG[root_password]}" ]] && errors+=("Root password not set")
 
+    if [[ "${CONFIG[desktop_env]}" != "none" && "${CONFIG[firstboot_wm]}" != "none" ]]; then
+        errors+=("Choose either a desktop environment or a first-boot window manager, not both")
+    fi
+
     if [[ ${#errors[@]} -gt 0 ]]; then
         show_header
         gum style --foreground 196 --bold --margin "1 2" \
@@ -2732,12 +2819,15 @@ show_summary() {
     [[ "${CONFIG[wants_libreoffice]}" == "yes" ]] && (( ++_epc ))
     [[ $_epc -gt 0 ]] && extra_pkg_summary="$_epc selected"
 
-    local firstboot_summary
-    firstboot_summary=$(firstboot_label)
-    if [[ "${CONFIG[firstboot_wm]}" != "none" ]]; then
-        firstboot_summary+=" (installer auto-opens on login)"
-    else
-        firstboot_summary+=" — run install.sh yourself post-reboot"
+    local desktop_env_summary firstboot_summary
+    desktop_env_summary=$(desktop_env_label)
+    firstboot_summary=$(firstboot_wm_label)
+    if [[ "${CONFIG[desktop_env]}" == "none" ]]; then
+        if [[ "${CONFIG[firstboot_wm]}" != "none" ]]; then
+            firstboot_summary+=" (installer auto-opens on login)"
+        else
+            firstboot_summary+=" — run install.sh yourself post-reboot"
+        fi
     fi
 
     local arcade_summary="off"
@@ -2764,7 +2854,8 @@ show_summary() {
             "Encryption:       $encrypt_status" \
             "Swap:             ${CONFIG[swap]}" \
             "" \
-            "Desktop:          $firstboot_summary" \
+            "Desktop Env:      $desktop_env_summary" \
+            "Window Manager:   $firstboot_summary" \
             "AUR Helper:       ${CONFIG[aur_helper]}" \
             "Graphics:         ${CONFIG[gfx_driver]}" \
             "Boot Mode:        $boot_mode" \
@@ -2794,7 +2885,8 @@ show_summary() {
             "Encryption:       $encrypt_status" \
             "Swap:             ${CONFIG[swap]}" \
             "" \
-            "Desktop:          $firstboot_summary" \
+            "Desktop Env:      $desktop_env_summary" \
+            "Window Manager:   $firstboot_summary" \
             "AUR Helper:       ${CONFIG[aur_helper]}" \
             "Graphics:         ${CONFIG[gfx_driver]}" \
             "Boot Mode:        $boot_mode" \
@@ -2901,6 +2993,50 @@ install_extra_software() {
             "/home/${CONFIG[username]}/AUR-EXTRAS.txt" 2>/dev/null \
             || show_warning "Could not set ownership on ~/AUR-EXTRAS.txt"
         show_warning "AUR-only extras saved to ~/AUR-EXTRAS.txt — install after reboot"
+    fi
+}
+
+# Full desktop environments are the alternative to the first-boot WM path:
+# GNOME uses GDM, KDE Plasma uses plasmalogin, and ly stays exclusive to
+# Hyprland/MangoWM. Only one display manager is enabled at a time; on any
+# failure we fall back to ly so the machine still has a login screen.
+install_desktop_environment() {
+    [[ "${CONFIG[desktop_env]}" != "none" ]] || return 0
+
+    local de_label="GNOME"
+    local dm_unit="gdm.service"
+    local -a de_pkgs=(gnome gdm)
+    if [[ "${CONFIG[desktop_env]}" == "kde" ]]; then
+        de_label="KDE Plasma"
+        dm_unit="plasmalogin.service"
+        de_pkgs=(plasma-meta plasma-login-manager)
+    fi
+
+    show_info "Installing $de_label..."
+    if ! arch-chroot "$MOUNTPOINT" pacman -S --needed --noconfirm "${de_pkgs[@]}"; then
+        show_warning "$de_label install failed — falling back to ly"
+        arch-chroot "$MOUNTPOINT" pacman -S --needed --noconfirm ly 2>/dev/null \
+            || show_warning "Could not install ly fallback"
+        arch-chroot "$MOUNTPOINT" systemctl set-default graphical.target 2>/dev/null || true
+        arch-chroot "$MOUNTPOINT" systemctl enable ly@tty1 2>/dev/null \
+            || show_warning "Could not re-enable ly@tty1"
+        return 0
+    fi
+
+    # Exactly one display manager may own tty1. ly is the WM/base path.
+    if [[ -f "$MOUNTPOINT/usr/lib/systemd/system/ly@.service" ]]; then
+        arch-chroot "$MOUNTPOINT" systemctl disable ly@tty1 2>/dev/null || true
+    fi
+    if arch-chroot "$MOUNTPOINT" systemctl enable "$dm_unit" 2>/dev/null; then
+        arch-chroot "$MOUNTPOINT" systemctl set-default graphical.target 2>/dev/null || true
+        show_success "$de_label installed — $dm_unit enabled"
+    else
+        show_warning "Could not enable $dm_unit — falling back to ly"
+        arch-chroot "$MOUNTPOINT" pacman -S --needed --noconfirm ly 2>/dev/null \
+            || show_warning "Could not install ly fallback"
+        arch-chroot "$MOUNTPOINT" systemctl set-default graphical.target 2>/dev/null || true
+        arch-chroot "$MOUNTPOINT" systemctl enable ly@tty1 2>/dev/null \
+            || show_warning "Could not enable a login manager — fix it from a TTY after reboot"
     fi
 }
 # ────────────────────────────────────────────────────────────────────────────────
@@ -3120,6 +3256,9 @@ perform_installation() {
     step_labels+=("Installing Limine bootloader");    step_funcs+=("install_bootloader")
     step_labels+=("Configuring Btrfs snapshots");   step_funcs+=("setup_snapper")
     step_labels+=("Creating user account");         step_funcs+=("create_user")
+    if [[ "${CONFIG[desktop_env]}" != "none" ]]; then
+        step_labels+=("Installing desktop environment"); step_funcs+=("install_desktop_environment")
+    fi
     # Extra software only gets a step when something was actually picked —
     # otherwise this would flash a no-op line in the progress bar. Registered
     # HERE (not up with the other optionals) because install_extra_software
@@ -3161,12 +3300,23 @@ perform_installation() {
     done
 
     # No desktop phase here by design (there is no Part 2 in this fork):
-    # the base system above is the whole job, plus the first-boot trigger
-    # when a WM was chosen. After rebooting, install.sh builds the
-    # Hyprland/MangoWM desktop, bar, widgets and theming — opened
-    # automatically in the terminal on first login.
+    # the base system above is the whole job, plus either a full desktop
+    # environment or the first-boot WM trigger. After rebooting, the WM
+    # path lets install.sh build the Hyprland/MangoWM desktop, bar, widgets
+    # and theming — opened automatically in the terminal on first login.
     show_header
-    if [[ "${CONFIG[firstboot_wm]}" != "none" ]]; then
+    if [[ "${CONFIG[desktop_env]}" != "none" ]]; then
+        local _de_done="GNOME"
+        [[ "${CONFIG[desktop_env]}" == "kde" ]] && _de_done="KDE Plasma"
+        gum style --foreground 82 --bold --border double --border-foreground 82 \
+            --align center --width 60 --margin "1 2" --padding "1 2" \
+            "✨ Base System Installed! ✨" \
+            "" \
+            "$_de_done is installed with ${CONFIG[display_manager]}." \
+            "" \
+            "Remove the installation media and reboot." \
+            "Sign in at the ${CONFIG[display_manager]} login screen."
+    elif [[ "${CONFIG[firstboot_wm]}" != "none" ]]; then
         local _fb_done="Hyprland"
         [[ "${CONFIG[firstboot_wm]}" == "mango" ]] && _fb_done="MangoWM"
         gum style --foreground 82 --bold --border double --border-foreground 82 \
@@ -3195,8 +3345,8 @@ perform_installation() {
     echo ""
     # Auto-reboot: the base install is complete and the ISO environment is
     # done — unmount, sync, and reboot so first boot lands in the new system
-    # (ly → first-boot WM staging, which opens the simpbar desktop
-    # installer). Countdown is cancellable with Ctrl+C.
+    # (gdm/plasmalogin desktop login, or ly → first-boot WM staging). The
+    # countdown is cancellable with Ctrl+C.
     echo "Rebooting in 10 seconds (press Ctrl+C to cancel)..."
     for _rb in 10 9 8 7 6 5 4 3 2 1; do
         printf '\r  Rebooting in %ss... ' "$_rb"
@@ -3467,9 +3617,7 @@ install_base_system() {
     critical+=" btrfs-progs dosfstools e2fsprogs xfsprogs gptfdisk"
 
     # Base utilities
-    # Base utilities (ly rides here too: the TUI login manager that owns
-    # tty1 after install — sessions come later from the desktop setup).
-    critical+=" sudo nano vim git wget curl ly"
+    critical+=" sudo nano vim git wget curl"
 
     # Network stack
     critical+=" networkmanager iw iwd ppp lftp ldns avahi samba netctl dhcpcd openssh"
@@ -3495,6 +3643,12 @@ install_base_system() {
     # Xorg & input
     critical+=" xorg-apps xorg-xinit xorg-server xorg-xwayland"
     critical+=" libinput xf86-input-void xf86-input-libinput"
+
+    # ly is the login manager for the base/window-manager paths only.
+    # GNOME/KDE install gdm/plasmalogin instead.
+    if [[ "${CONFIG[desktop_env]}" == "none" ]]; then
+        critical+=" ly"
+    fi
 
     # Install critical packages — abort on failure. --noconfirm is explicit
     # here (not just relying on pacstrap's own default) so nothing can ever
@@ -3690,15 +3844,19 @@ FEATHEROS
     arch-chroot "$MOUNTPOINT" systemctl enable bluetooth.service \
         || show_warning "Could not enable bluetooth.service — enable it manually after reboot: systemctl enable --now bluetooth"
 
-    # ly owns tty1 after install: the package ships only the template
-    # ly@.service, so it is enabled as an instance (ly@tty1) — a plain
-    # "ly.service" does not exist and would fail. getty@tty1 stands down
-    # per the wiki (ly@ conflicts with it anyway; other ttys keep their
-    # gettys, so a broken ly can never lock out console access entirely).
-    # Sessions themselves (Hyprland/MangoWM entries) arrive later with
-    # the desktop setup.
-    arch-chroot "$MOUNTPOINT" systemctl enable ly@tty1 \
-        || show_warning "Could not enable ly@tty1 — enable it manually after reboot: systemctl enable ly@tty1"
+    # ly owns tty1 only for the base/window-manager path: the package ships
+    # only the template ly@.service, so it is enabled as an instance
+    # (ly@tty1) — a plain "ly.service" does not exist and would fail.
+    # With a full DE, gdm/plasmalogin must own tty1 instead; ly is installed
+    # but left disabled. getty@tty1 stands down in both cases.
+    if [[ "${CONFIG[desktop_env]}" == "none" ]]; then
+        arch-chroot "$MOUNTPOINT" systemctl enable ly@tty1 \
+            || show_warning "Could not enable ly@tty1 — enable it manually after reboot: systemctl enable ly@tty1"
+    else
+        if [[ -f "$MOUNTPOINT/usr/lib/systemd/system/ly@.service" ]]; then
+            arch-chroot "$MOUNTPOINT" systemctl disable ly@tty1 2>/dev/null || true
+        fi
+    fi
     arch-chroot "$MOUNTPOINT" systemctl disable getty@tty1.service 2>/dev/null || true
 
     # Force NetworkManager to use wpa_supplicant for WiFi (not iwd)
