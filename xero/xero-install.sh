@@ -2141,12 +2141,11 @@ select_desktop_environment() {
     echo ""
 
     gum style --foreground 245 --margin "0 2" \
-        "Choose a full desktop environment and its login manager." \
-        "This replaces the first-boot window-manager path (ly)."
+        "Choose a full desktop environment."
     echo ""
 
     local options=(
-        "none  │ No desktop environment (use a first-boot window manager)"
+        "none  │ No desktop environment (use a window manager)"
         "gnome │ GNOME + GDM"
         "kde   │ KDE Plasma + plasmalogin"
     )
@@ -2165,18 +2164,18 @@ select_desktop_environment() {
             CONFIG[desktop_env]="gnome"
             CONFIG[display_manager]="gdm"
             CONFIG[firstboot_wm]="none"
-            show_success "Desktop: GNOME + GDM (ly disabled)"
+            show_success "Desktop: GNOME"
             ;;
         "kde"*)
             CONFIG[desktop_env]="kde"
             CONFIG[display_manager]="plasmalogin"
             CONFIG[firstboot_wm]="none"
-            show_success "Desktop: KDE Plasma + plasmalogin (ly disabled)"
+            show_success "Desktop: KDE Plasma"
             ;;
         *)
             CONFIG[desktop_env]="none"
             CONFIG[display_manager]="ly"
-            show_success "Desktop: none (ly remains the login manager)"
+            show_success "Desktop: none"
             ;;
     esac
     sleep 0.5
@@ -2197,7 +2196,7 @@ select_desktop_environment() {
 
 select_firstboot_wm() {
     show_header
-    show_submenu_header "🖥️ First-boot Window Manager"
+    show_submenu_header "🖥️ Window Managers"
     echo ""
 
     gum style --foreground 245 --margin "0 2" \
@@ -2226,17 +2225,17 @@ select_firstboot_wm() {
             CONFIG[firstboot_wm]="hyprland"
             CONFIG[desktop_env]="none"
             CONFIG[display_manager]="ly"
-            show_success "First-boot: Hyprland (ly)"
+            show_success "Window manager: Hyprland"
             ;;
         "mango"*)
             CONFIG[firstboot_wm]="mango"
             CONFIG[desktop_env]="none"
             CONFIG[display_manager]="ly"
-            show_success "First-boot: MangoWM (ly)"
+            show_success "Window manager: MangoWM"
             ;;
         *)
             CONFIG[firstboot_wm]="none"
-            show_success "First-boot: none"
+            show_success "Window manager: none"
             sleep 0.5
             return
             ;;
@@ -2277,13 +2276,13 @@ desktop_env_label() {
     case "${CONFIG[desktop_env]}" in
         gnome) echo "GNOME + GDM" ;;
         kde)   echo "KDE Plasma + plasmalogin" ;;
-        *)     echo "none (ly)" ;;
+        *)     echo "none" ;;
     esac
 }
 
 firstboot_wm_label() {
     if [[ "${CONFIG[desktop_env]}" != "none" ]]; then
-        echo "not used — ${CONFIG[display_manager]} handles login"
+        echo "not used (desktop environment selected)"
         return
     fi
     case "${CONFIG[firstboot_wm]}" in
@@ -2682,7 +2681,7 @@ show_main_menu() {
             "11. Additional Kernel     │ $kernel_label"
             "12. Extra Packages        │ $extra_pkg_label"
             "13. Desktop Environment   │ $desktop_env_item_label"
-            "14. First-boot Window Mgr │ $firstboot_item_label"
+            "14. Window Managers       │ $firstboot_item_label"
             "15. Bottom-strip Arcade   │ ${CONFIG[play_invaders]}"
             "──────────────────────────────────────────────"
             "16. Start Installation"
