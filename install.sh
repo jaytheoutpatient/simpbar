@@ -704,7 +704,7 @@ else
     ok "curl and unzip already installed"
 fi
 
-HOME_DIRS=(Pictures Videos Documents Music Projects)
+HOME_DIRS=(Desktop Downloads Documents Music Pictures Videos Projects Templates Public)
 mkdir -p "${HOME_DIRS[@]/#/$HOME/}"
 ok "Created ~/{${HOME_DIRS[*]// /,}}"
 

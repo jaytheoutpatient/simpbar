@@ -3903,7 +3903,7 @@ install_base_system() {
     critical+=" btrfs-progs dosfstools e2fsprogs xfsprogs gptfdisk"
 
     # Base utilities
-    critical+=" sudo nano vim git wget curl"
+    critical+=" sudo nano vim git wget curl xdg-user-dirs"
 
     # Network stack
     critical+=" networkmanager iw iwd ppp lftp ldns avahi samba netctl dhcpcd openssh"
@@ -4474,6 +4474,44 @@ SVCEOF
     show_success "Snapper configured — timers activate on first boot."
 }
 
+create_user_home_dirs() {
+    local user="$1"
+    local home="$MOUNTPOINT/home/$user"
+    [[ -d "$home" ]] || return 0
+
+    # useradd only copies /etc/skel, which has no XDG folders on a stock
+    # Arch target. Create the standard set up front so GNOME, KDE, COSMIC
+    # and the WM-only path all start with usable folders instead of an empty
+    # home. Projects is a Featherlite convention (not an XDG key).
+    local dirs=(Desktop Downloads Templates Public Documents Music Pictures Videos Projects)
+    local dir
+    for dir in "${dirs[@]}"; do
+        mkdir -p "$home/$dir" \
+            || show_warning "Could not create $home/$dir"
+    done
+    mkdir -p "$home/.config" || show_warning "Could not create $home/.config"
+
+    # Explicit English XDG names keep the layout stable regardless of the
+    # target locale. xdg-user-dirs reads this file and will not rename the
+    # folders when the DE starts.
+    cat > "$home/.config/user-dirs.dirs" << 'USERDIRSEOF'
+# Written by Featherlite xero-install.
+XDG_DESKTOP_DIR="$HOME/Desktop"
+XDG_DOWNLOAD_DIR="$HOME/Downloads"
+XDG_TEMPLATES_DIR="$HOME/Templates"
+XDG_PUBLICSHARE_DIR="$HOME/Public"
+XDG_DOCUMENTS_DIR="$HOME/Documents"
+XDG_MUSIC_DIR="$HOME/Music"
+XDG_PICTURES_DIR="$HOME/Pictures"
+XDG_VIDEOS_DIR="$HOME/Videos"
+USERDIRSEOF
+    printf 'en_US\n' > "$home/.config/user-dirs.locale"
+
+    arch-chroot "$MOUNTPOINT" chown -R "$user:$user" "/home/$user" 2>/dev/null \
+        || show_warning "Could not set ownership on /home/$user — check it after reboot"
+    show_success "Home folders ready: Desktop, Downloads, Documents, Music, Pictures, Videos, Projects"
+}
+
 create_user() {
     echo "root:${CONFIG[root_password]}" | arch-chroot "$MOUNTPOINT" chpasswd
 
@@ -4484,6 +4522,7 @@ create_user() {
 
     arch-chroot "$MOUNTPOINT" useradd -m -G sys,network,scanner,power,cups,realtime,sambashare,rfkill,lp,users,video,storage,kvm,optical,audio,wheel,adm,falcond -s /bin/bash "${CONFIG[username]}"
     echo "${CONFIG[username]}:${CONFIG[user_password]}" | arch-chroot "$MOUNTPOINT" chpasswd
+    create_user_home_dirs "${CONFIG[username]}"
 
     sed -i 's/^# %wheel ALL=(ALL:ALL) ALL/%wheel ALL=(ALL:ALL) ALL/' "$MOUNTPOINT/etc/sudoers"
 }
