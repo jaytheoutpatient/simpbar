@@ -1042,7 +1042,7 @@ fi
 LIGMA_SRC="$HOME/.local/share/simpbar/ligma"
 FILE_MANAGER_NAME="Ligma"
 FILE_MANAGER_BIN="ligma"
-PACMAN_PKGS+=(base-devel git qt6-base qt6-multimedia qt6-wayland qt6-svg sqlite qtermwidget)
+PACMAN_PKGS+=(gcc make pkgconf git qt6-base qt6-multimedia qt6-wayland qt6-svg sqlite qtermwidget)
 PACMAN_PKGS+=(gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-plugin-pipewire)
 PACMAN_PKGS+=(udisks2 ffmpeg xdg-utils)
 # Arch calls the UTF-8 case-processing library utf8proc; some derivatives
