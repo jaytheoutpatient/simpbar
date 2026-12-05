@@ -3210,7 +3210,7 @@ install_firstboot_wm() {
     if [[ "${CONFIG[firstboot_wm]}" == "mango" ]]; then
         pkgs+=(mangowm xdg-desktop-portal-wlr xdg-desktop-portal-gtk)
     elif [[ "${CONFIG[firstboot_wm]}" == "niri" ]]; then
-        pkgs+=(niri xdg-desktop-portal-gnome xdg-desktop-portal-gtk xwayland-satellite)
+        pkgs+=(niri xdg-desktop-portal-gtk xwayland-satellite)
     else
         pkgs+=(hyprland xdg-desktop-portal-hyprland)
     fi
@@ -3960,9 +3960,9 @@ install_base_system() {
     # controller. The Intel package is here for the same reason.
     optional+=" fwupd sof-firmware linux-firmware-intel linux-firmware-realtek"
 
-    # Secrets service — file managers (nautilus/nemo remote shares, dolphin
-    # via kio) and anything using the secret-service D-Bus API want it; the
-    # PAM auto-unlock lines are install.sh's job (this step only carries the
+    # Secrets service — Ligma and other file managers' remote shares, plus
+    # anything using the secret-service D-Bus API, want it; the PAM
+    # auto-unlock lines are install.sh's job (this step only carries the
     # package). Optional not critical: a failed fetch here has no business
     # aborting the whole base install.
     optional+=" gnome-keyring"

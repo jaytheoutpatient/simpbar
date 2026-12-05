@@ -1001,8 +1001,7 @@ fi
 # make a layer-shell surface at all. See the "App drawer" section below for
 # what actually gets deployed.
 # brightnessctl backs both WMs' XF86MonBrightness* binds.
-# gnome-keyring backs both file managers' remote-share auth (nautilus/nemo
-# network mounts, dolphin via kio's credentials dialogue) and anything
+# gnome-keyring backs Ligma's remote-share auth (network mounts) and anything
 # storing secrets (secret-service D-Bus API); the PAM auto-unlock lines go
 # in at Step 8.
 PACMAN_PKGS=(freetype2 gdk-pixbuf2 wayland wayland-protocols playerctl mate-polkit swaybg ttf-jetbrains-mono-nerd noto-fonts noto-fonts-emoji fastfetch neovim swaync rofi flatpak bazaar nwg-look pavucontrol cava pipewire pipewire-pulse wireplumber gnome-disk-utility polkit-gnome gnome-keyring grim slurp wlr-randr cliphist wl-clipboard python-gobject gtk4 libadwaita pacman-contrib libnotify nwg-drawer qt6ct breeze gawk kdeconnect quickshell brightnessctl)
@@ -1024,10 +1023,10 @@ fi
 if [ "$WM_IS_HYPRLAND" -eq 1 ]; then
     PACMAN_PKGS+=(hyprland xdg-desktop-portal-hyprland)
 elif [ "$WM_IS_NIRI" -eq 1 ]; then
-    # Niri's portal config prefers the GNOME backend; GTK covers file
-    # dialogs and the portal Access/Notification interfaces. Satellite
-    # supplies Xwayland for X11 apps.
-    PACMAN_PKGS+=(niri xdg-desktop-portal-gnome xdg-desktop-portal-gtk xwayland-satellite)
+    # The GTK portal covers file dialogs, Access and Notifications without
+    # dragging Nautilus/GNOME in as a dependency. Satellite supplies Xwayland
+    # for X11 apps.
+    PACMAN_PKGS+=(niri xdg-desktop-portal-gtk xwayland-satellite)
     PACMAN_PKGS+=(easyeffects)
 else
     PACMAN_PKGS+=(mangowm xdg-desktop-portal-wlr xdg-desktop-portal-gtk)
@@ -1036,45 +1035,37 @@ else
     PACMAN_PKGS+=(easyeffects)
 fi
 
-if reuse_detected FILE_MANAGER_CHOICE '1:nautilus' '2:nemo' '3:dolphin'; then
-    FILE_MANAGER_DETECTED=1
-else
-    FILE_MANAGER_DETECTED=0
-    prompt_choice FILE_MANAGER_CHOICE 1 "Which file manager would you like to use?" \
-        "Nautilus" "Nemo" "Dolphin"
-fi
-case "$FILE_MANAGER_CHOICE" in
-    2) FILE_MANAGER_NAME="Nemo";    FILE_MANAGER_BIN="nemo";    PACMAN_PKGS+=(nemo) ;;
-    3) FILE_MANAGER_NAME="Dolphin"; FILE_MANAGER_BIN="dolphin"; PACMAN_PKGS+=(dolphin) ;;
-    *) FILE_MANAGER_NAME="Nautilus"; FILE_MANAGER_BIN="nautilus"; PACMAN_PKGS+=(nautilus) ;;
-esac
-[ "$FILE_MANAGER_DETECTED" = 1 ] && detected_note "File manager" "$FILE_MANAGER_NAME"
-
-# Archive companions ride the file-manager pick so archive extracting is
-# covered out of the box: the GTK pair (nautilus/nemo) gets file-roller's
-# extract-here integration, KDE's dolphin gets its ark counterpart.
-if [ "$FILE_MANAGER_CHOICE" = 3 ]; then
-    PACMAN_PKGS+=(ark)
-    ARCHIVER_NAME="Ark"
-else
-    PACMAN_PKGS+=(file-roller)
-    ARCHIVER_NAME="File Roller"
+# Ligma is the file manager for every window-manager install. It is built
+# from source below (Zig + Qt), so there is no Nautilus/Nemo/Dolphin prompt
+# or package here. The source lives beside the simpbar source and is refreshed
+# on every installer re-run.
+LIGMA_SRC="$HOME/.local/share/simpbar/ligma"
+FILE_MANAGER_NAME="Ligma"
+FILE_MANAGER_BIN="ligma"
+PACMAN_PKGS+=(base-devel git qt6-base qt6-multimedia qt6-wayland qt6-svg sqlite qtermwidget)
+PACMAN_PKGS+=(gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-plugin-pipewire)
+PACMAN_PKGS+=(udisks2 ffmpeg xdg-utils)
+# Arch calls the UTF-8 case-processing library utf8proc; some derivatives
+# package it as libutf8proc. qtermwidget/Ligma need it at build/runtime.
+if pacman -Si utf8proc >/dev/null 2>&1; then
+    PACMAN_PKGS+=(utf8proc)
+elif pacman -Si libutf8proc >/dev/null 2>&1; then
+    PACMAN_PKGS+=(libutf8proc)
 fi
 
-# Point whichever config the chosen WM ships at the picked file manager.
+# Point whichever config the chosen WM ships at Ligma.
 mkdir -p ~/.config/simpbar
 printf '%s\n' "$FILE_MANAGER_BIN" > ~/.config/simpbar/file-manager-choice
 if [ "$WM_IS_HYPRLAND" -eq 1 ]; then
     # hyprland.lua (copied to ~/.config/hypr in Step 4) hardcodes its
-    # fileManager variable to nautilus — point it at whichever one was chosen.
+    # fileManager variable to nautilus — point it at Ligma instead.
     if [ -e ~/.config/hypr/hyprland.lua ]; then
         sed -i "s/^local fileManager = \".*\"/local fileManager = \"$FILE_MANAGER_BIN\"/" ~/.config/hypr/hyprland.lua
     fi
 elif [ "$WM_IS_MANGO" -eq 1 ]; then
-    # The shipped mango keybinds.conf binds SUPER+E to dolphin — match it to
-    # the user's pick so the bind works regardless of the choice above.
-    # (SUPER+Return and the keybind viewer follow TERMINAL_CHOICE in the
-    # WM fixup block further down — the prompt hasn't run yet here.)
+    # The shipped mango keybinds.conf binds SUPER+E to dolphin — point it at
+    # Ligma. (SUPER+Return and the keybind viewer follow TERMINAL_CHOICE in
+    # the WM fixup block further down — the prompt hasn't run yet here.)
     if [ -e ~/.config/mango/cfg/keybinds.conf ]; then
         sed -i "s/bind = SUPER, e, spawn, dolphin/bind = SUPER, e, spawn, $FILE_MANAGER_BIN/" ~/.config/mango/cfg/keybinds.conf
     fi
@@ -1317,6 +1308,39 @@ build_simpbar_shell() {
     zig build -Doptimize=ReleaseFast "${ZIG_CPU_ARGS[@]}"
 }
 
+fetch_ligma() {
+    if [ -d "$LIGMA_SRC/.git" ]; then
+        git -C "$LIGMA_SRC" fetch --depth 1 origin main \
+            && git -C "$LIGMA_SRC" reset --hard FETCH_HEAD
+    else
+        rm -rf "$LIGMA_SRC"
+        git clone --depth 1 https://github.com/jaytheoutpatient/ligma.git "$LIGMA_SRC"
+    fi
+}
+
+build_ligma() {
+    cd "$LIGMA_SRC" || return 1
+    # Ligma's helper installs missing distro deps only if its checks fail;
+    # everything it needs is already in PACMAN_PKGS above. --no-install keeps
+    # the final privileged copy in this script's askpass-backed sudo path.
+    LIGMA_ASSUME_YES=1 ./build.sh --no-install
+}
+
+install_ligma() {
+    sudo install -Dm755 "$LIGMA_SRC/zig-out/bin/ligma" /usr/bin/ligma || return 1
+    sudo cp -a "$LIGMA_SRC/zig-out/share/." /usr/share/ || return 1
+    local desktop=/usr/share/applications/org.ligma.FileManager.desktop
+    if [ -f "$desktop" ] && ! grep -q '^MimeType=' "$desktop"; then
+        sudo sed -i '/^Categories=/i MimeType=inode/directory;' "$desktop" || return 1
+    fi
+    sudo gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    sudo update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+    if command -v xdg-mime >/dev/null 2>&1; then
+        xdg-mime default org.ligma.FileManager.desktop inode/directory >/dev/null 2>&1 || true
+    fi
+    return 0
+}
+
 # Build simpbar (the bar) and simpbar-welcome (the GTK4 + libadwaita
 # companion app) from the source placed in ~/.local/share/simpbar/simpbar
 # back in Step 4, now that zig/freetype2/gdk-pixbuf2/wayland-protocols/gtk4/
@@ -1352,6 +1376,17 @@ run_spinner "Installing simpbar-shell to /usr/bin" \
     sudo install -Dm755 ~/.local/share/simpbar/simpbar-shell/zig-out/bin/simpbar-shell /usr/bin/simpbar-shell \
     || die "Failed to install the simpbar-shell binary to /usr/bin."
 ok "simpbar-shell built and installed to /usr/bin/simpbar-shell"
+
+# Ligma is the window-manager file manager: fetch, build against the same
+# pinned Zig/Qt/GStreamer stack installed above, then install its desktop
+# entry/icons and make it the inode/directory handler.
+run_spinner "Fetching Ligma source" fetch_ligma \
+    || die "Could not fetch Ligma from https://github.com/jaytheoutpatient/ligma — check your network connection."
+run_spinner "Building Ligma" build_ligma \
+    || die "Failed to build Ligma — check the Qt6, QTermWidget, GStreamer, SQLite, ffmpeg and Zig dependencies."
+run_spinner "Installing Ligma to /usr/bin" install_ligma \
+    || die "Failed to install Ligma to /usr/bin."
+ok "Ligma built and installed to /usr/bin/ligma (SUPER + E; default directory handler)"
 
 # Seed the calendar widget's reminders file with its format reference on
 # first install (the widget appends it on demand too — this just documents
@@ -2229,12 +2264,11 @@ fi
 if [ "$WM_IS_HYPRLAND" -eq 1 ]; then
     ok "Hyprland + xdg-desktop-portal-hyprland installed (pacman)"
 elif [ "$WM_IS_NIRI" -eq 1 ]; then
-    ok "Niri + xdg-desktop-portal-gnome + xwayland-satellite installed (pacman) — start it with 'niri-session' from a TTY or via your display manager"
+    ok "Niri + xdg-desktop-portal-gtk + xwayland-satellite installed (pacman) — start it with 'niri-session' from a TTY or via your display manager"
 else
     ok "MangoWM + xdg-desktop-portal-wlr installed (pacman) — start it with 'mango' from a TTY or via your display manager"
 fi
 ok "$FILE_MANAGER_NAME installed and bound to SUPER + E"
-ok "$ARCHIVER_NAME installed alongside it (archive extract/compress in $FILE_MANAGER_NAME)"
 ok "pipewire, pipewire-pulse, wireplumber enabled as user services"
 if pacman -Qq cliphist >/dev/null 2>&1; then
     ok "cliphist installed (bind a key to it yourself — e.g. SUPER+C in the config)"

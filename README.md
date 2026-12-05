@@ -34,7 +34,7 @@ When `install.sh` is run from a source checkout (`bash install.sh`), it
 installs that checkout's files instead of downloading the repository's main
 branch. The `curl | bash` one-liner still downloads `main`.
 
-What you get: bar + desktop widgets + app drawer with Bluetooth, wallpaper picker with matugen auto-theming, a terminal, rofi, swaync, Neovim, and a browser/Discord client of your choice. Gaming launchers (Steam/Lutris/Heroic) come from the Xero installer's GAMING picks.
+What you get: bar + desktop widgets + app drawer with Bluetooth, wallpaper picker with matugen auto-theming, the **Ligma file manager** (built from source and bound to `SUPER + E`), a terminal, rofi, swaync, Neovim, and a browser/Discord client of your choice. Gaming launchers (Steam/Lutris/Heroic) come from the Xero installer's GAMING picks.
 
 ## Desktop widgets
 
