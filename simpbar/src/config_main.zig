@@ -27,6 +27,7 @@ const hg = @import("hypr_gtk.zig");
 const hypr = @import("hyprland.zig");
 const hypr_pages = @import("hypr_pages.zig");
 const mango_pages = @import("mango_pages.zig");
+const niri_pages = @import("niri_pages.zig");
 const desk = @import("desk_theme.zig");
 const logging = @import("logging.zig");
 const desktop_entries = @import("desktop_entries.zig");
@@ -5302,49 +5303,66 @@ const PAGE_ICONS = [_][:0]const u8{ "applications-graphics-symbolic", "view-list
 const BAR_COUNT = PAGE_NAMES.len;
 
 // "Bar" pages + compositor pages + the System deck's Boot and Login pages,
-// in sidebar order. The compositor section is Hyprland on Hyprland and
-// Mango on MangoWM; both decks have the same number of pages (9), so only the
-// names/icons and the section header change at runtime. Section header
-// rows ("Bar" / "Hyprland"|"Mango" / "System") are inserted between the
-// groups at build time.
-const BOOT_PAGE_INDEX = BAR_COUNT + hypr_pages.pages.names.len; // first page of the System deck
-const LY_PAGE_INDEX = BOOT_PAGE_INDEX + 1; // second page of the System deck
-const SB_COUNT = LY_PAGE_INDEX + 1;
-var g_sb_names: [SB_COUNT][:0]const u8 = undefined;
-var g_sb_icons: [SB_COUNT][:0]const u8 = undefined;
+// in sidebar order. Hyprland and Mango both have 9 compositor pages; Niri
+// has 5. The maximum is allocated once and the live counts/indices are set
+// in setupSidebarNames(), so Niri's shorter deck simply leaves the tail of
+// the arrays unused. Section header rows ("Bar" / compositor / "System")
+// are inserted between the groups at build time.
+const MAX_SECTION_PAGES = hypr_pages.pages.names.len;
+const MAX_SB_COUNT = BAR_COUNT + MAX_SECTION_PAGES + 2;
+var g_section_count: usize = MAX_SECTION_PAGES;
+var g_boot_page_index: usize = BAR_COUNT + MAX_SECTION_PAGES; // first page of the System deck
+var g_ly_page_index: usize = BAR_COUNT + MAX_SECTION_PAGES + 1; // second page of the System deck
+var g_total_pages: usize = BAR_COUNT + MAX_SECTION_PAGES + 2;
+var g_sb_names: [MAX_SB_COUNT][:0]const u8 = undefined;
+var g_sb_icons: [MAX_SB_COUNT][:0]const u8 = undefined;
 
 fn setupSidebarNames() void {
     for (PAGE_NAMES, 0..) |n, i| {
         g_sb_names[i] = n;
         g_sb_icons[i] = PAGE_ICONS[i];
     }
-    const names = if (hypr_pages.g_mango) &mango_pages.pages.names else &hypr_pages.pages.names;
-    const icons = if (hypr_pages.g_mango) &mango_pages.pages.icons else &hypr_pages.pages.icons;
-    for (names.*, 0..) |n, i| g_sb_names[BAR_COUNT + i] = n;
-    for (icons.*, 0..) |ic, i| g_sb_icons[BAR_COUNT + i] = ic;
-    g_sb_names[BOOT_PAGE_INDEX] = "Boot";
-    g_sb_icons[BOOT_PAGE_INDEX] = "system-reboot-symbolic";
-    g_sb_names[LY_PAGE_INDEX] = "Login";
-    g_sb_icons[LY_PAGE_INDEX] = "system-switch-user-symbolic";
+    const names: []const [:0]const u8 = if (niri_pages.g_niri)
+        niri_pages.pages.names[0..]
+    else if (hypr_pages.g_mango)
+        mango_pages.pages.names[0..]
+    else
+        hypr_pages.pages.names[0..];
+    const icons: []const [:0]const u8 = if (niri_pages.g_niri)
+        niri_pages.pages.icons[0..]
+    else if (hypr_pages.g_mango)
+        mango_pages.pages.icons[0..]
+    else
+        hypr_pages.pages.icons[0..];
+    g_section_count = names.len;
+    for (names, 0..) |n, i| g_sb_names[BAR_COUNT + i] = n;
+    for (icons, 0..) |ic, i| g_sb_icons[BAR_COUNT + i] = ic;
+    g_boot_page_index = BAR_COUNT + g_section_count;
+    g_ly_page_index = g_boot_page_index + 1;
+    g_total_pages = g_ly_page_index + 1;
+    g_sb_names[g_boot_page_index] = "Boot";
+    g_sb_icons[g_boot_page_index] = "system-reboot-symbolic";
+    g_sb_names[g_ly_page_index] = "Login";
+    g_sb_icons[g_ly_page_index] = "system-switch-user-symbolic";
 }
 
-var g_sidebar_rows: [SB_COUNT]*gtk.GtkListBoxRow = undefined;
+var g_sidebar_rows: [MAX_SB_COUNT]*gtk.GtkListBoxRow = undefined;
 var g_content_stack: ?*gtk.GtkStack = null;
 var g_window: ?*gtk.AdwApplicationWindow = null;
 
 fn onSidebarRowSelected(_: *gtk.GtkListBox, row: ?*gtk.GtkListBoxRow, _: ?*anyopaque) callconv(.c) void {
     const r = row orelse return;
-    for (g_sidebar_rows, 0..) |sr, i| {
+    for (g_sidebar_rows[0..g_total_pages], 0..) |sr, i| {
         if (sr == r) {
             // The system-deck tabs take their setup lazily, on the first
             // actual visit — never at application startup. The Boot tab's
             // polkit read is only permitted on this user action.
-            if (i == BOOT_PAGE_INDEX and !limine_inited) {
+            if (i == g_boot_page_index and !limine_inited) {
                 limine_inited = true;
                 loadLimineState(true);
                 limineUpdateWidgets();
             }
-            if (i == LY_PAGE_INDEX and !ly_inited) {
+            if (i == g_ly_page_index and !ly_inited) {
                 ly_inited = true;
                 loadLyState(true);
                 lyUpdateWidgets();
@@ -5385,13 +5403,25 @@ fn onReloadMangoClicked(_: *gtk.GtkButton, _: ?*anyopaque) callconv(.c) void {
     mango_pages.reload();
 }
 
+fn onReloadNiriClicked(_: *gtk.GtkButton, _: ?*anyopaque) callconv(.c) void {
+    niri_pages.reload();
+}
+
 fn buildWindow(app: *anyopaque) *gtk.AdwApplicationWindow {
-    hypr_pages.init();
-    if (hypr_pages.g_mango) {
-        mango_pages.init();
+    niri_pages.init();
+    if (!niri_pages.g_niri) {
+        hypr_pages.init();
+        if (hypr_pages.g_mango) {
+            mango_pages.init();
+        }
     }
     setupSidebarNames();
-    const section_title: [:0]const u8 = if (hypr_pages.g_mango) "Mango" else "Hyprland";
+    const section_title: [:0]const u8 = if (niri_pages.g_niri)
+        "Niri"
+    else if (hypr_pages.g_mango)
+        "Mango"
+    else
+        "Hyprland";
 
     const window = gtk.adw_application_window_new(app);
     gtk.gtk_window_set_title(@ptrCast(window), "Simpbar Config");
@@ -5418,26 +5448,34 @@ fn buildWindow(app: *anyopaque) *gtk.AdwApplicationWindow {
     gtk.gtk_widget_set_hexpand(@ptrCast(content_stack), 1);
     g_content_stack = content_stack;
 
-    addSidebarRow(sidebar_list, "Bar", "", false, SB_COUNT);
+    addSidebarRow(sidebar_list, "Bar", "", false, 0);
     for (0..BAR_COUNT) |i| {
         addSidebarRow(sidebar_list, PAGE_NAMES[i], PAGE_ICONS[i], true, i);
     }
-    addSidebarRow(sidebar_list, section_title, "", false, SB_COUNT);
-    for (BAR_COUNT..BOOT_PAGE_INDEX) |i| {
+    addSidebarRow(sidebar_list, section_title, "", false, 0);
+    for (BAR_COUNT..g_boot_page_index) |i| {
         addSidebarRow(sidebar_list, g_sb_names[i], g_sb_icons[i], true, i);
     }
-    addSidebarRow(sidebar_list, "System", "", false, SB_COUNT);
-    addSidebarRow(sidebar_list, g_sb_names[BOOT_PAGE_INDEX], g_sb_icons[BOOT_PAGE_INDEX], true, BOOT_PAGE_INDEX);
-    addSidebarRow(sidebar_list, g_sb_names[LY_PAGE_INDEX], g_sb_icons[LY_PAGE_INDEX], true, LY_PAGE_INDEX);
+    addSidebarRow(sidebar_list, "System", "", false, 0);
+    addSidebarRow(sidebar_list, g_sb_names[g_boot_page_index], g_sb_icons[g_boot_page_index], true, g_boot_page_index);
+    addSidebarRow(sidebar_list, g_sb_names[g_ly_page_index], g_sb_icons[g_ly_page_index], true, g_ly_page_index);
 
-    const sec_widgets = if (hypr_pages.g_mango) mango_pages.pages.widgets() else hypr_pages.pages.widgets();
-    var page_widgets: [SB_COUNT]*gtk.GtkBox = undefined;
+    var page_widgets: [MAX_SB_COUNT]*gtk.GtkBox = undefined;
     for (bar_pages, 0..) |p, i| page_widgets[i] = p;
-    for (sec_widgets, 0..) |p, i| page_widgets[BAR_COUNT + i] = p;
-    page_widgets[BOOT_PAGE_INDEX] = buildBootPage();
-    page_widgets[LY_PAGE_INDEX] = buildLoginPage();
+    if (niri_pages.g_niri) {
+        const sec_widgets = niri_pages.pages.widgets();
+        for (sec_widgets, 0..) |p, i| page_widgets[BAR_COUNT + i] = p;
+    } else if (hypr_pages.g_mango) {
+        const sec_widgets = mango_pages.pages.widgets();
+        for (sec_widgets, 0..) |p, i| page_widgets[BAR_COUNT + i] = p;
+    } else {
+        const sec_widgets = hypr_pages.pages.widgets();
+        for (sec_widgets, 0..) |p, i| page_widgets[BAR_COUNT + i] = p;
+    }
+    page_widgets[g_boot_page_index] = buildBootPage();
+    page_widgets[g_ly_page_index] = buildLoginPage();
 
-    for (g_sb_names, 0..) |name, i| {
+    for (g_sb_names[0..g_total_pages], 0..) |name, i| {
         const scrolled = gtk.gtk_scrolled_window_new();
         gtk.gtk_scrolled_window_set_policy(scrolled, gtk.POLICY_NEVER, gtk.POLICY_AUTOMATIC);
         gtk.gtk_widget_set_vexpand(@ptrCast(scrolled), 1);
@@ -5455,7 +5493,11 @@ fn buildWindow(app: *anyopaque) *gtk.AdwApplicationWindow {
     gtk.adw_navigation_split_view_set_sidebar(split_view, sidebar_page);
 
     const content_header_bar = gtk.adw_header_bar_new();
-    if (hypr_pages.g_mango) {
+    if (niri_pages.g_niri) {
+        const reload_btn = gtk.gtk_button_new_with_label("Reload Niri");
+        _ = gtk.g_signal_connect_data(@ptrCast(reload_btn), "clicked", @ptrCast(&onReloadNiriClicked), null, null, 0);
+        hg.adw_header_bar_pack_end(content_header_bar, @ptrCast(reload_btn));
+    } else if (hypr_pages.g_mango) {
         const reload_btn = gtk.gtk_button_new_with_label("Reload Mango");
         _ = gtk.g_signal_connect_data(@ptrCast(reload_btn), "clicked", @ptrCast(&onReloadMangoClicked), null, null, 0);
         hg.adw_header_bar_pack_end(content_header_bar, @ptrCast(reload_btn));

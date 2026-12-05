@@ -3,9 +3,9 @@
 
 # Simpbar
 
-A native Zig/Wayland status bar for **Hyprland and MangoWM** — simple, clean, out of the way — plus an installer that sets up a ricing-friendly Arch desktop around it.
+A native Zig/Wayland status bar for **Hyprland, MangoWM and Niri** — simple, clean, out of the way — plus an installer that sets up a ricing-friendly Arch desktop around it.
 
-Built for **Arch Linux** (EndeavourOS, CachyOS, Garuda, XeroLinux should work too). Pick your window manager (**Hyprland** or **MangoWM**) up front; **Chaotic-AUR** is configured for binary packages.
+Built for **Arch Linux** (EndeavourOS, CachyOS, Garuda, XeroLinux should work too). Pick your window manager (**Hyprland**, **MangoWM** or **Niri**) up front; **Chaotic-AUR** is configured for binary packages.
 
 ## Install
 
@@ -51,11 +51,11 @@ What you get: bar + desktop widgets + app drawer with Bluetooth, wallpaper picke
 
 **Simpbar Welcome** (first login, then pinned in the bar): intro, one-click updates, wallpaper picker, text-editor/browser/Discord picks, keybinding reference.
 
-**Simpbar Config:** bar appearance + modules + nine WM pages (General, Monitors, Animations, Keybinds, Window/Workspace/Layer Rules, Autostart, Environment). Hyprland writes `hyprland-simpbar.lua`, MangoWM edits `~/.config/mango/cfg/` directly.
+**Simpbar Config:** bar appearance + modules + WM pages (General, Monitors, Animations, Keybinds, Window/Workspace/Layer Rules, Autostart, Environment). Hyprland writes `hyprland-simpbar.lua`, MangoWM edits `~/.config/mango/cfg/` directly, and Niri gets five focused pages (General, Monitors, Keybinds, Autostart, Environment) that write `~/.config/niri/simpbar.kdl`, including resolution, refresh, scale, transform and output position.
 
 ## Keybindings
 
-Hyprland set (MangoWM in `~/.config/mango/cfg/keybinds.conf`, same spirit):
+Hyprland set (MangoWM in `~/.config/mango/cfg/keybinds.conf`, Niri in `~/.config/niri/simpbar.kdl`, same spirit):
 
 | Keys | Action |
 |---|---|

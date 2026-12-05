@@ -136,7 +136,7 @@ CONFIG[extra_kernel]=""
 # the config menu asks and warns — experimental and glitchy. Pressing q
 # mid-game also silences it for the rest of the run (INVADERS_OPTOUT file).
 CONFIG[play_invaders]="off"
-# First-boot WM (Hyprland/MangoWM + terminal): chosen here, staged by
+# First-boot WM (Hyprland/MangoWM/Niri + terminal): chosen here, staged by
 # install_firstboot_wm after the user exists. Phase 1 installs ONLY the WM,
 # its portal and the terminal — the first-boot terminal then offers a shell
 # chooser (Simpbar, Event Horizon, Noctalia, or Dank Material Shell).
@@ -2226,10 +2226,11 @@ select_firstboot_wm() {
         "none      │ Base system only (no auto-launch — run install.sh yourself)"
         "hyprland  │ Hyprland (terminal opens the shell chooser on login)"
         "mango     │ MangoWM (terminal opens the shell chooser on login)"
+        "niri      │ Niri (terminal opens the shell chooser on login)"
     )
 
     local selection="" status=0
-    selection=$(printf '%s\n' "${options[@]}" | gum choose --height 5 --header "Window manager:") || status=$?
+    selection=$(printf '%s\n' "${options[@]}" | gum choose --height 6 --header "Window manager:") || status=$?
     if [[ $status -ne 0 ]]; then
         show_info "Window manager unchanged"
         sleep 0.5
@@ -2248,6 +2249,12 @@ select_firstboot_wm() {
             CONFIG[desktop_env]="none"
             CONFIG[display_manager]="ly"
             show_success "Window manager: MangoWM"
+            ;;
+        "niri"*)
+            CONFIG[firstboot_wm]="niri"
+            CONFIG[desktop_env]="none"
+            CONFIG[display_manager]="ly"
+            show_success "Window manager: Niri"
             ;;
         *)
             CONFIG[firstboot_wm]="none"
@@ -2305,6 +2312,7 @@ firstboot_wm_label() {
     case "${CONFIG[firstboot_wm]}" in
         hyprland) echo "Hyprland + ${CONFIG[firstboot_term]}" ;;
         mango)    echo "MangoWM + ${CONFIG[firstboot_term]}" ;;
+        niri)     echo "Niri + ${CONFIG[firstboot_term]}" ;;
         *)        echo "none (base only)" ;;
     esac
 }
@@ -3095,7 +3103,7 @@ EOF
 
 # Full desktop environments are the alternative to the first-boot WM path:
 # GNOME uses GDM, KDE Plasma uses plasmalogin, COSMIC uses cosmic-greeter,
-# and ly stays exclusive to Hyprland/MangoWM. Only one display manager is
+# and ly stays exclusive to Hyprland/MangoWM/Niri. Only one display manager is
 # enabled at a time; on any failure we fall back to ly so the machine still
 # has a login screen.
 install_desktop_environment() {
@@ -3201,6 +3209,8 @@ install_firstboot_wm() {
     local pkgs=()
     if [[ "${CONFIG[firstboot_wm]}" == "mango" ]]; then
         pkgs+=(mangowm xdg-desktop-portal-wlr xdg-desktop-portal-gtk)
+    elif [[ "${CONFIG[firstboot_wm]}" == "niri" ]]; then
+        pkgs+=(niri xdg-desktop-portal-gnome xdg-desktop-portal-gtk xwayland-satellite)
     else
         pkgs+=(hyprland xdg-desktop-portal-hyprland)
     fi
@@ -3242,6 +3252,11 @@ MANGOSESSIONEOF
                 echo "WARN: no mango binary and no session file" >> "$th/firstboot-install.log"
             fi
         fi
+    elif [[ "${CONFIG[firstboot_wm]}" == "niri" ]]; then
+        if ! ls "$MOUNTPOINT/usr/share/wayland-sessions/" 2>/dev/null | grep -qi niri; then
+            show_warning "No Niri session file in wayland-sessions — ly may not offer Niri"
+            echo "WARN: no Niri session file" >> "$th/firstboot-install.log"
+        fi
     else
         if ! ls "$MOUNTPOINT/usr/share/wayland-sessions/" 2>/dev/null | grep -qi hyprland; then
             show_warning "No Hyprland session file in wayland-sessions — ly may not offer Hyprland"
@@ -3281,6 +3296,10 @@ if [ -f "$DONE" ]; then
     if [ -f "$HOME/.config/hypr/hyprland.conf" ] && grep -q "$MARKER" "$HOME/.config/hypr/hyprland.conf" 2>/dev/null; then
         rm -f "$HOME/.config/hypr/hyprland.conf"
         rmdir "$HOME/.config/hypr" 2>/dev/null || true
+    fi
+    if [ -f "$HOME/.config/niri/config.kdl" ] && grep -q "$MARKER" "$HOME/.config/niri/config.kdl" 2>/dev/null; then
+        rm -f "$HOME/.config/niri/config.kdl"
+        rmdir "$HOME/.config/niri" 2>/dev/null || true
     fi
     if [ -f "$HOME/.config/mango/cfg/autostart.conf" ] && grep -q "$MARKER" "$HOME/.config/mango/cfg/autostart.conf" 2>/dev/null; then
         rm -f "$HOME/.config/mango/cfg/autostart.conf"
@@ -3336,6 +3355,21 @@ EOF
         cat > "$HOME/.config/mango/cfg/autostart.conf" << EOF
 exec_once = $cmd
 EOF
+    elif [ -f "$HOME/.config/niri/config.kdl" ]; then
+        mkdir -p "$HOME/.config/niri" || return 1
+        if grep -q "simpbar-firstboot stub" "$HOME/.config/niri/config.kdl" 2>/dev/null; then
+            # Replace the marker-bearing stub so simpbar-firstboot's later
+            # cleanup does not delete the chosen shell's autostart.
+            cat > "$HOME/.config/niri/config.kdl" << EOF
+spawn-at-startup "$cmd"
+binds {
+    Mod+Return { spawn "$TERM_BIN"; }
+    Mod+O { toggle-overview; }
+}
+EOF
+        elif ! grep -Fq "spawn-at-startup \"$cmd\"" "$HOME/.config/niri/config.kdl"; then
+            printf '\nspawn-at-startup "%s"\n' "$cmd" >> "$HOME/.config/niri/config.kdl"
+        fi
     else
         mkdir -p "$HOME/.config/hypr" || return 1
         cat > "$HOME/.config/hypr/hyprland.lua" << EOF
@@ -3441,6 +3475,18 @@ MANGOCONFSTUBEOF
 # the real config when install.sh runs.
 exec_once = /usr/local/bin/simpbar-firstboot
 MANGOSTUBEOF
+    elif [[ "${CONFIG[firstboot_wm]}" == "niri" ]]; then
+        mkdir -p "$th/.config/niri"
+        cat > "$th/.config/niri/config.kdl" << NIRISTUBEOF
+// simpbar-firstboot stub — opens the shell chooser once, then
+// retracts itself (see /usr/local/bin/simpbar-firstboot). Overwritten by
+// the real config when install.sh runs.
+spawn-at-startup "/usr/local/bin/simpbar-firstboot"
+binds {
+    Mod+Return { spawn "${CONFIG[firstboot_term]}"; }
+    Mod+O { toggle-overview; }
+}
+NIRISTUBEOF
     else
         # Hyprland 0.55+ loads hyprland.lua when present and otherwise falls
         # back to the legacy hyprland.conf (which upstream is dropping), so
@@ -3520,6 +3566,7 @@ perform_installation() {
     if [[ "${CONFIG[firstboot_wm]}" != "none" ]]; then
         local _fb_step="Hyprland"
         [[ "${CONFIG[firstboot_wm]}" == "mango" ]] && _fb_step="MangoWM"
+        [[ "${CONFIG[firstboot_wm]}" == "niri" ]] && _fb_step="Niri"
         step_labels+=("Staging first-boot WM ($_fb_step)"); step_funcs+=("install_firstboot_wm")
     fi
     step_labels+=("Installing graphics drivers");   step_funcs+=("install_graphics")
@@ -3539,7 +3586,7 @@ perform_installation() {
     # No desktop phase here by design (there is no Part 2 in this fork):
     # the base system above is the whole job, plus either a full desktop
     # environment or the first-boot WM trigger. After rebooting, the WM
-    # path lets install.sh build the Hyprland/MangoWM desktop, bar, widgets
+    # path lets install.sh build the Hyprland/MangoWM/Niri desktop, bar, widgets
     # and theming — opened automatically in the terminal on first login.
     show_header
     if [[ "${CONFIG[desktop_env]}" != "none" ]]; then
@@ -3557,6 +3604,7 @@ perform_installation() {
     elif [[ "${CONFIG[firstboot_wm]}" != "none" ]]; then
         local _fb_done="Hyprland"
         [[ "${CONFIG[firstboot_wm]}" == "mango" ]] && _fb_done="MangoWM"
+        [[ "${CONFIG[firstboot_wm]}" == "niri" ]] && _fb_done="Niri"
         gum style --foreground 82 --bold --border double --border-foreground 82 \
             --align center --width 60 --margin "1 2" --padding "1 2" \
             "✨ Base System Installed! ✨" \

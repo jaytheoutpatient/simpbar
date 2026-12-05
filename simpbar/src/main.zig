@@ -771,6 +771,37 @@ fn mangoRequest(gpa: std.mem.Allocator, sock_path: []const u8, command: []const 
     return list.toOwnedSlice(gpa);
 }
 
+/// Niri IPC request. Niri keeps the socket open and replies with one
+/// newline-terminated JSON line, so unlike Hyprland/Mango this reads exactly
+/// one line instead of waiting for EOF.
+fn niriRequest(gpa: std.mem.Allocator, sock_path: []const u8, request: []const u8) ![]u8 {
+    const fd = try connectUnixSocket(sock_path);
+    defer _ = posix.system.close(fd);
+
+    var written: usize = 0;
+    while (written < request.len) {
+        const n = std.c.write(fd, request[written..].ptr, request.len - written);
+        if (n < 0) return error.WriteFailed;
+        written += @intCast(n);
+    }
+    if (std.c.write(fd, "\n", 1) != 1) return error.WriteFailed;
+
+    var list: std.ArrayList(u8) = .empty;
+    errdefer list.deinit(gpa);
+    var buf: [4096]u8 = undefined;
+    while (true) {
+        const n = try posix.read(fd, &buf);
+        if (n == 0) break;
+        if (std.mem.indexOfScalar(u8, buf[0..n], '\n')) |nl| {
+            try list.appendSlice(gpa, buf[0..nl]);
+            break;
+        }
+        try list.appendSlice(gpa, buf[0..n]);
+        if (list.items.len > 4 * 1024 * 1024) break; // sanity cap
+    }
+    return list.toOwnedSlice(gpa);
+}
+
 /// Finds the first `"id": N` in a Hyprland JSON reply. Hyprland's IDs are
 /// the only `id` key in its workspace JSON (`monitorID` etc. don't match the
 /// literal `"id":`), so a plain substring scan is enough — no need to pull
@@ -828,9 +859,9 @@ fn workspaceLessThan(_: void, a: Workspace, b: Workspace) bool {
 }
 
 /// Which compositor's IPC the workspace module talks to. Hyprland is the
-/// original home of this module; Mango (mangowm) is supported natively so
-/// the bar behaves identically on either desktop.
-const CompositorMode = enum { hyprland, mango };
+/// original home of this module; Mango (mangowm) and Niri are supported
+/// natively so the bar behaves identically on all three desktops.
+const CompositorMode = enum { hyprland, mango, niri };
 
 /// One Mango layout: the short symbol `mmsg get layouts` reports (also the
 /// `layout` field on each tag), the full name `dispatch setlayout,<name>`
@@ -924,6 +955,7 @@ const Workspaces = struct {
         switch (self.mode) {
             .hyprland => try self.refreshHyprland(),
             .mango => try self.refreshMango(),
+            .niri => try self.refreshNiri(),
         }
     }
 
@@ -1080,6 +1112,35 @@ const Workspaces = struct {
         std.sort.insertion(Workspace, self.list.items, {}, workspaceLessThan);
     }
 
+    fn refreshNiri(self: *Workspaces) !void {
+        const reply = try niriRequest(self.gpa, self.sockPath(), "Workspaces");
+        defer self.gpa.free(reply);
+        try self.scanNiri(reply);
+    }
+
+    /// Niri's `Workspaces` reply:
+    /// `{"Ok":{"Workspaces":[{"id":1,"idx":1,"output":"DP-1",
+    /// "is_active":true,"is_focused":true,"is_urgent":false,...}]}}`.
+    /// The rail label is the per-output `idx` (what `focus-workspace` takes);
+    /// `is_active` is true for each output's visible workspace, so every
+    /// monitor's bar highlights its own. `layout()` stays empty: Niri has no
+    /// per-workspace layout symbol.
+    fn scanNiri(self: *Workspaces, reply: []const u8) !void {
+        self.list.clearRetainingCapacity();
+        self.layout_len = 0;
+        var objs = topLevelObjects(reply);
+        while (objs.next()) |obj| {
+            const idx = extractJsonInt(obj, "\"idx\"") orelse continue;
+            if (idx < 0 or idx > 255) continue;
+            const active = std.mem.indexOf(u8, obj, "\"is_active\":true") != null;
+            const urgent = std.mem.indexOf(u8, obj, "\"is_urgent\":true") != null;
+            var ws = Workspace{ .id = idx, .active = active, .urgent = urgent };
+            if (extractJsonString(obj, "\"output\"")) |out| ws.setMonitor(out);
+            try self.list.append(self.gpa, ws);
+        }
+        std.sort.insertion(Workspace, self.list.items, {}, workspaceLessThan);
+    }
+
     /// The contiguous run of `list.items` holding the entries of exactly
     /// the given monitor (`"DP-1"`...) — sorted monitor-first, so one linear
     /// scan finds it. Empty monitor name (a bar that doesn't know its output
@@ -1117,6 +1178,7 @@ const Workspaces = struct {
     /// file — and Mango announces the change on the very `watch all-tags`
     /// channel this bar already streams, so the icon updates on its own.
     fn setLayout(self: *const Workspaces, name: []const u8) !void {
+        if (self.mode == .niri) return error.UnsupportedCompositor;
         var cmd_buf: [64]u8 = undefined;
         const cmd = try std.fmt.bufPrint(&cmd_buf, "dispatch setlayout,{s}", .{name});
         try self.dispatchCommand(cmd);
@@ -1138,6 +1200,11 @@ const Workspaces = struct {
             .mango => {
                 const resp = try mangoRequest(self.gpa, self.sockPath(), command);
                 self.gpa.free(resp);
+            },
+            .niri => {
+                var cmd_z_buf: [256]u8 = undefined;
+                const z = fmtz.bufPrintZ(&cmd_z_buf, "{s}", .{command}) catch return error.CommandTooLong;
+                spawnDetached(z);
             },
         }
     }
@@ -1165,6 +1232,16 @@ const Workspaces = struct {
                 else
                     std.fmt.bufPrint(&cmd_buf, "dispatch view,{d}", .{id}) catch return error.CommandTooLong;
                 try self.dispatchCommand(cmd);
+            },
+            .niri => {
+                if (monitor.len > 0) {
+                    var mon_buf: [256]u8 = undefined;
+                    const mon_cmd = std.fmt.bufPrint(&mon_buf, "niri msg action focus-monitor {s}", .{monitor}) catch return error.CommandTooLong;
+                    try self.dispatchCommand(mon_cmd);
+                }
+                var ws_buf: [128]u8 = undefined;
+                const ws_cmd = std.fmt.bufPrint(&ws_buf, "niri msg action focus-workspace {d}", .{id}) catch return error.CommandTooLong;
+                try self.dispatchCommand(ws_cmd);
             },
         }
     }
@@ -1197,6 +1274,10 @@ const Workspaces = struct {
             else
                 "dispatch hl.dsp.focus({ workspace = \"e-1\" })",
             .mango => if (direction > 0) "dispatch viewtoright,0" else "dispatch viewtoleft,0",
+            .niri => if (direction > 0)
+                "niri msg action focus-workspace-down"
+            else
+                "niri msg action focus-workspace-up",
         };
         if (self.mode == .mango and monitor.len > 0) {
             var focus_buf: [64]u8 = undefined;
@@ -1227,7 +1308,7 @@ const Workspaces = struct {
         // that monitor's name — first entry with this id is the tag the
         // compositor named — instead of a focused-monitor `view`, which
         // would show the wrong monitor's same-numbered tag.
-        if (ws_id >= 0) {
+        if (self.mode != .niri and ws_id >= 0) {
             var monitor: []const u8 = "";
             for (self.list.items) |*ws| {
                 if (ws.id == ws_id) {
@@ -1243,6 +1324,7 @@ const Workspaces = struct {
         const cmd = switch (self.mode) {
             .hyprland => std.fmt.bufPrint(&cmd_buf, "dispatch hl.dsp.focus({{ window = \"address:{s}\" }})", .{addr}) catch return,
             .mango => std.fmt.bufPrint(&cmd_buf, "dispatch focusid,{s}", .{addr}) catch return,
+            .niri => std.fmt.bufPrint(&cmd_buf, "niri msg action focus-window --id {s}", .{addr}) catch return,
         };
         self.dispatchCommand(cmd) catch |err| {
             logging.err("client focus ({s}) failed: {}", .{ addr, err });
@@ -1323,6 +1405,7 @@ const RunningApps = struct {
         const n = switch (self.mode) {
             .hyprland => try self.refreshHyprland(&next),
             .mango => try self.refreshMango(&next),
+            .niri => try self.refreshNiri(&next),
         };
         if (n == self.len) {
             var same = true;
@@ -1393,6 +1476,33 @@ const RunningApps = struct {
             // First tag owns the window for jump-to purposes (multi-tagged
             // windows are rare; the overview treats tags the same way).
             app.ws = extractFirstTagId(obj) orelse -1;
+            out[n] = app;
+            n += 1;
+        }
+        return n;
+    }
+
+    /// Niri's `Windows` reply carries `id`, `app_id`, `title`, `is_focused`
+    /// and `workspace_id` directly; the decimal id is the focus token.
+    fn refreshNiri(self: *RunningApps, out: *[MAX_RUNNING_APPS]RunningApp) !usize {
+        const reply = try niriRequest(self.gpa, self.sockPath(), "Windows");
+        defer self.gpa.free(reply);
+        var n: usize = 0;
+        var objs = topLevelObjects(reply);
+        while (objs.next()) |obj| {
+            if (n >= out.len) break;
+            const id = extractJsonInt(obj, "\"id\"") orelse continue;
+            var app = RunningApp{};
+            var id_buf: [20]u8 = undefined;
+            const id_s = std.fmt.bufPrint(&id_buf, "{d}", .{id}) catch continue;
+            @memcpy(app.addr_buf[0..id_s.len], id_s);
+            app.addr_len = id_s.len;
+            const appid = extractJsonString(obj, "\"app_id\"") orelse "";
+            if (appid.len == 0) continue;
+            app.appid_len = lowerCopy(&app.appid_buf, appid);
+            if (extractJsonString(obj, "\"title\"")) |t| app.title_len = lowerCopy(&app.title_buf, t);
+            app.focused = std.mem.indexOf(u8, obj, "\"is_focused\":true") != null;
+            app.ws = -1; // Niri focuses by window id; no tag jump needed
             out[n] = app;
             n += 1;
         }
@@ -5082,6 +5192,7 @@ fn realMain() !void {
     // `mmsg watch all-tags` streams tag updates on a long-lived connection.
     const hypr_sig = getenv("HYPRLAND_INSTANCE_SIGNATURE");
     const mango_sig = getenv("MANGO_INSTANCE_SIGNATURE");
+    const niri_sig = getenv("NIRI_SOCKET");
 
     var hypr_sock_dir_buf: [92]u8 = undefined;
     const hypr_sock_dir: ?[]const u8 = if (hypr_sig) |sig| blk: {
@@ -5100,6 +5211,10 @@ fn realMain() !void {
         if (mango_sig) |sig| {
             const sock = std.mem.sliceTo(sig, 0);
             break :blk Workspaces.init(gpa, .mango, sock) catch empty;
+        }
+        if (niri_sig) |sig| {
+            const sock = std.mem.sliceTo(sig, 0);
+            break :blk Workspaces.init(gpa, .niri, sock) catch empty;
         }
         break :blk empty;
     };
@@ -5456,6 +5571,13 @@ fn realMain() !void {
             // dead compositor socket would otherwise spam once per 2s).
             if (@rem(second_count, 2) == 0) {
                 _ = running_state.refresh() catch false;
+                // Niri has no change socket subscribed here, so poll its
+                // workspace list on the same slow cadence.
+                if (workspaces.mode == .niri) {
+                    workspaces.refresh() catch |err| {
+                        logging.warn("niri workspaces refresh failed: {}", .{err});
+                    };
+                }
                 // New arrivals get their taskbar icons outside the draw
                 // path (SVG raster would hitch frames), bounded per tick.
                 ensureTailIcons();

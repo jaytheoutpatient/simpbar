@@ -552,7 +552,7 @@ if has_saved_answers && [ -n "$(load_answer REPO_CHOICE)" ]; then
     printf '\n  %sExisting simpbar setup found%s — your previous answers will be\n' "$C_YELLOW" "$C_RESET"
     printf '  reused and the questions below will be skipped.\n'
     printf '  %s·%s repository     %s\n' "$C_GREEN" "$C_RESET" "Chaotic-AUR"
-    printf '  %s·%s window manager %s\n' "$C_GREEN" "$C_RESET" "$(load_answer WM_CHOICE | sed 's/^1$/Hyprland/;s/^2$/MangoWM/')"
+    printf '  %s·%s window manager %s\n' "$C_GREEN" "$C_RESET" "$(load_answer WM_CHOICE | sed 's/^1$/Hyprland/;s/^2$/MangoWM/;s/^3$/Niri/')"
     printf '\n  %sReview and change these answers? [y/N]: %s' "$C_BOLD" "$C_RESET"
     if [ -r /dev/tty ]; then
         IFS= read -r review_reply < /dev/tty || review_reply=""
@@ -611,20 +611,24 @@ step "Choosing your window manager"
 printf '\n  %sHyprland%s is the default setup (Lua config, %s~/.config/hypr%s).\n' "$C_YELLOW" "$C_RESET" "$C_CYAN" "$C_RESET"
 printf '  %sMangoWM%s uses your shipped %s~/.config/mango%s config (flat files\n' "$C_YELLOW" "$C_RESET" "$C_CYAN" "$C_RESET"
 printf '  under %scfg/%s — where simpbar-config writes its Mango pages).\n' "$C_CYAN" "$C_RESET"
+printf '  %sNiri%s uses a KDL config in %s~/.config/niri%s, managed from\n' "$C_YELLOW" "$C_RESET" "$C_CYAN" "$C_RESET"
+printf '  %ssimpbar-config%s (General, Monitors, Keybinds, Autostart, Environment).\n' "$C_CYAN" "$C_RESET"
 
 # A WM package already installed is the answer — asking "which WM" when only
-# mangowm is present just burns a prompt. Both/neither installed falls
+# mangowm is present just burns a prompt. Any/neither installed falls
 # through to the saved answer or the question.
-if reuse_detected WM_CHOICE '1:hyprland' '2:mangowm'; then
+if reuse_detected WM_CHOICE '1:hyprland' '2:mangowm' '3:niri'; then
     WM_DETECTED=1
 else
     WM_DETECTED=0
-    prompt_choice WM_CHOICE 1 "Which window manager would you like to install?" "Hyprland" "MangoWM"
+    prompt_choice WM_CHOICE 1 "Which window manager would you like to install?" "Hyprland" "MangoWM" "Niri"
 fi
 case "$WM_CHOICE" in
-    2) WM_NAME="MangoWM"; WM_IS_HYPRLAND=0; WM_IS_MANGO=1
+    2) WM_NAME="MangoWM"; WM_IS_HYPRLAND=0; WM_IS_MANGO=1; WM_IS_NIRI=0
        CONFIG_DIRS=(mango swaync fastfetch matugen) ;;
-    *) WM_NAME="Hyprland"; WM_IS_HYPRLAND=1; WM_IS_MANGO=0
+    3) WM_NAME="Niri"; WM_IS_HYPRLAND=0; WM_IS_MANGO=0; WM_IS_NIRI=1
+       CONFIG_DIRS=(niri swaync fastfetch matugen) ;;
+    *) WM_NAME="Hyprland"; WM_IS_HYPRLAND=1; WM_IS_MANGO=0; WM_IS_NIRI=0
        CONFIG_DIRS=(hypr swaync fastfetch matugen) ;;
 esac
 [ "$WM_DETECTED" = 1 ] && detected_note "Window manager" "$WM_NAME"
@@ -764,7 +768,7 @@ done
 # fresh install stuck on stubs (no bar autostart, no wallpaper restore).
 # Remove marker-bearing files first; real user configs carry no marker and
 # are never touched by this.
-for _stubdir in ~/.config/hypr ~/.config/mango; do
+for _stubdir in ~/.config/hypr ~/.config/mango ~/.config/niri; do
     [ -d "$_stubdir" ] || continue
     grep -rIl "simpbar-firstboot stub" "$_stubdir" 2>/dev/null | while IFS= read -r _stub; do
         rm -f "$_stub"
@@ -795,6 +799,10 @@ ok "Configs placed in ~/.config/{${CONFIG_DIRS[*]// /,}}"
 if [ "$WM_IS_MANGO" -eq 1 ]; then
     sed -i "s|__HOME__|$HOME|g" ~/.config/mango/config.conf ~/.config/mango/cfg/*.conf
     ok "Mango config deployed (~/.config/mango)"
+fi
+if [ "$WM_IS_NIRI" -eq 1 ]; then
+    sed -i "s|__HOME__|$HOME|g" ~/.config/niri/simpbar.kdl
+    ok "Niri config deployed (~/.config/niri)"
 fi
 
 # simpbar is source, not a config dir — kept out of CONFIG_DIRS/~/.config on
@@ -1015,6 +1023,12 @@ fi
 # (alacritty terminal, easyeffects from autostart).
 if [ "$WM_IS_HYPRLAND" -eq 1 ]; then
     PACMAN_PKGS+=(hyprland xdg-desktop-portal-hyprland)
+elif [ "$WM_IS_NIRI" -eq 1 ]; then
+    # Niri's portal config prefers the GNOME backend; GTK covers file
+    # dialogs and the portal Access/Notification interfaces. Satellite
+    # supplies Xwayland for X11 apps.
+    PACMAN_PKGS+=(niri xdg-desktop-portal-gnome xdg-desktop-portal-gtk xwayland-satellite)
+    PACMAN_PKGS+=(easyeffects)
 else
     PACMAN_PKGS+=(mangowm xdg-desktop-portal-wlr xdg-desktop-portal-gtk)
     # NOTE: no terminal here — TERMINAL_CHOICE below adds exactly one, so
@@ -1048,19 +1062,25 @@ else
 fi
 
 # Point whichever config the chosen WM ships at the picked file manager.
+mkdir -p ~/.config/simpbar
+printf '%s\n' "$FILE_MANAGER_BIN" > ~/.config/simpbar/file-manager-choice
 if [ "$WM_IS_HYPRLAND" -eq 1 ]; then
     # hyprland.lua (copied to ~/.config/hypr in Step 4) hardcodes its
     # fileManager variable to nautilus — point it at whichever one was chosen.
     if [ -e ~/.config/hypr/hyprland.lua ]; then
         sed -i "s/^local fileManager = \".*\"/local fileManager = \"$FILE_MANAGER_BIN\"/" ~/.config/hypr/hyprland.lua
     fi
-else
+elif [ "$WM_IS_MANGO" -eq 1 ]; then
     # The shipped mango keybinds.conf binds SUPER+E to dolphin — match it to
     # the user's pick so the bind works regardless of the choice above.
     # (SUPER+Return and the keybind viewer follow TERMINAL_CHOICE in the
     # WM fixup block further down — the prompt hasn't run yet here.)
     if [ -e ~/.config/mango/cfg/keybinds.conf ]; then
         sed -i "s/bind = SUPER, e, spawn, dolphin/bind = SUPER, e, spawn, $FILE_MANAGER_BIN/" ~/.config/mango/cfg/keybinds.conf
+    fi
+elif [ "$WM_IS_NIRI" -eq 1 ]; then
+    if [ -e ~/.config/niri/simpbar.kdl ]; then
+        sed -i "s/__FILE_MANAGER__/$FILE_MANAGER_BIN/g" ~/.config/niri/simpbar.kdl
     fi
 fi
 
@@ -1094,6 +1114,7 @@ PACMAN_PKGS+=("$TERMINAL_PKG")
 # from the command ("foot -e", "kitty" takes it bare).
 mkdir -p ~/.config/simpbar
 printf '%s\n' "$TERMINAL_BIN${TERMINAL_E:+ $TERMINAL_E}" > ~/.config/simpbar/terminal
+printf '%s\n' "$TERMINAL_BIN" > ~/.config/simpbar/terminal-choice
 
 # Point whichever config the chosen WM ships at the picked terminal.
 if [ "$WM_IS_HYPRLAND" -eq 1 ]; then
@@ -1106,13 +1127,17 @@ if [ "$WM_IS_HYPRLAND" -eq 1 ]; then
         sed -i "s/^\tname = \"foot\",/\tname = \"$TERMINAL_CLASS\",/" ~/.config/hypr/hyprland.lua
         sed -i "s/match = { class = \"foot\" }/match = { class = \"$TERMINAL_CLASS\" }/" ~/.config/hypr/hyprland.lua
     fi
-else
+elif [ "$WM_IS_MANGO" -eq 1 ]; then
     # The shipped mango keybinds.conf binds SUPER+Return to alacritty —
     # match it and the keybind viewer to the pick. The viewer keeps a pager
     # flag for terminals that take `-e` (kitty runs its command bare).
     if [ -e ~/.config/mango/cfg/keybinds.conf ]; then
         sed -i "s/^bind = SUPER, Return, spawn, .*/bind = SUPER, Return, spawn, $TERMINAL_BIN/" ~/.config/mango/cfg/keybinds.conf
         sed -i "s|spawn, .* less __HOME__/.config/mango/cfg/keybinds.conf|spawn, $TERMINAL_BIN${TERMINAL_E:+ $TERMINAL_E} less __HOME__/.config/mango/cfg/keybinds.conf|" ~/.config/mango/cfg/keybinds.conf
+    fi
+elif [ "$WM_IS_NIRI" -eq 1 ]; then
+    if [ -e ~/.config/niri/simpbar.kdl ]; then
+        sed -i "s/__TERMINAL__/$TERMINAL_BIN/g" ~/.config/niri/simpbar.kdl
     fi
 fi
 
@@ -1695,6 +1720,8 @@ else
     warn "quickshell isn't installed — skipping the app drawer. Install it with 'sudo pacman -S quickshell' and re-run this script."
     if [ "$WM_IS_HYPRLAND" -eq 1 ]; then
         warn "  The SUPER+Tab bind in hyprland.lua and the 'App Drawer' menu entry do nothing until then."
+    elif [ "$WM_IS_NIRI" -eq 1 ]; then
+        warn "  The SUPER+Space bind in ~/.config/niri/simpbar.kdl and the 'App Drawer' menu entry do nothing until then."
     else
         warn "  The SUPER+Space bind in keybinds.conf and the 'App Drawer' menu entry do nothing until then."
     fi
@@ -2201,6 +2228,8 @@ else
 fi
 if [ "$WM_IS_HYPRLAND" -eq 1 ]; then
     ok "Hyprland + xdg-desktop-portal-hyprland installed (pacman)"
+elif [ "$WM_IS_NIRI" -eq 1 ]; then
+    ok "Niri + xdg-desktop-portal-gnome + xwayland-satellite installed (pacman) — start it with 'niri-session' from a TTY or via your display manager"
 else
     ok "MangoWM + xdg-desktop-portal-wlr installed (pacman) — start it with 'mango' from a TTY or via your display manager"
 fi
@@ -2227,6 +2256,9 @@ if [ "$WM_IS_HYPRLAND" -eq 1 ] && [ -e ~/.config/hypr/hyprland-simpbar.lua ]; th
 fi
 if [ "$WM_IS_MANGO" -eq 1 ]; then
     ok "Mango settings active — simpbar-config writes its Mango pages straight to ~/.config/mango/cfg/*.conf"
+fi
+if [ "$WM_IS_NIRI" -eq 1 ]; then
+    ok "Niri settings active — simpbar-config writes ~/.config/niri/simpbar.kdl (included by config.kdl) and reloads it live"
 fi
 if pacman -Qq game-devices-udev >/dev/null 2>&1; then
     ok "game-devices-udev installed — Xbox/PlayStation/generic controllers get proper permissions"
@@ -2273,6 +2305,8 @@ if command -v quickshell >/dev/null 2>&1; then
 fi
 if [ "$WM_IS_HYPRLAND" -eq 1 ]; then
     ok "hypr config in ~/.config/hypr"
+elif [ "$WM_IS_NIRI" -eq 1 ]; then
+    ok "niri config in ~/.config/niri (outputs auto-detected; set resolution/refresh/scale in simpbar-config)"
 else
     ok "mango config in ~/.config/mango (monitors shipped blank, so Mango auto-detects your display — set them in simpbar-config anytime)"
 fi
@@ -2293,6 +2327,8 @@ printf '\n%s%s Setup complete!%s\n' "$C_GREEN$C_BOLD" "✔" "$C_RESET"
 printf '%sRestart your session, or run:%s\n' "$C_BOLD" "$C_RESET"
 if [ "$WM_IS_MANGO" -eq 1 ]; then
     printf '  %smango%s                       # start MangoWM from a TTY (or configure your display manager)\n' "$C_CYAN" "$C_RESET"
+elif [ "$WM_IS_NIRI" -eq 1 ]; then
+    printf '  %sniri-session%s                # start Niri from a TTY (or configure your display manager)\n' "$C_CYAN" "$C_RESET"
 fi
 printf '  %ssimpbar &%s\n' "$C_CYAN" "$C_RESET"
 printf '  %ssimpbar-shell &%s          # desktop widget cards (clock/weather/media/system)\n' "$C_CYAN" "$C_RESET"
@@ -2319,6 +2355,13 @@ if [ "$WM_IS_HYPRLAND" -eq 1 ]; then
     printf '  %sPrint%s                     = Screenshot: region\n' "$C_CYAN" "$C_RESET"
     printf '  %sSUPER + Print%s             = Screenshot: active window\n' "$C_CYAN" "$C_RESET"
     printf '  %sSUPER + SHIFT + Print%s     = Screenshot: full screen\n' "$C_CYAN" "$C_RESET"
+elif [ "$WM_IS_NIRI" -eq 1 ]; then
+    printf '  %sSUPER + Space%s            = Open the app drawer (begin typing to search)\n' "$C_CYAN" "$C_RESET"
+    printf '  %sSUPER + SHIFT + S%s        = Open simpbar-config (bar settings + Niri pages)\n' "$C_CYAN" "$C_RESET"
+    printf '  %sSUPER + SHIFT + Q%s        = Power menu (app drawer)\n' "$C_CYAN" "$C_RESET"
+    printf '  %sALT + W%s                  = Niri overview (native)\n' "$C_CYAN" "$C_RESET"
+    printf '  %sPrint%s                     = Niri screenshot UI\n' "$C_CYAN" "$C_RESET"
+    printf '  %sSUPER + F%s                = Maximize column   (%sSUPER + SHIFT + F%s = fullscreen)\n' "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET"
 else
     printf '  %sSUPER + Space%s            = Open the app drawer (begin typing to search)\n' "$C_CYAN" "$C_RESET"
     printf '  %sSUPER + SHIFT + Q%s        = Power menu (lock / log out / reboot / power off)\n' "$C_CYAN" "$C_RESET"
@@ -2327,11 +2370,13 @@ else
     printf '  %sPrint%s / %sSUPER + P%s       = Screenshot: region (saved + copied)\n' "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET"
     printf '  %sSUPER + SHIFT + P%s        = Screenshot: full screen\n' "$C_CYAN" "$C_RESET"
 fi
-printf '\n%sTo change your keybindings or set your monitor resolution, edit the config with:%s\n' "$C_BOLD" "$C_RESET"
+printf '\n%sTo change your keybindings or set your monitor resolution, use:%s\n' "$C_BOLD" "$C_RESET"
 if [ "$WM_IS_HYPRLAND" -eq 1 ]; then
-    printf '  %snvim ~/.config/hypr/hyprland.lua%s\n' "$C_CYAN" "$C_RESET"
+    printf '  %ssimpbar-config%s   (or edit ~/.config/hypr/hyprland.lua)\n' "$C_CYAN" "$C_RESET"
+elif [ "$WM_IS_NIRI" -eq 1 ]; then
+    printf '  %ssimpbar-config%s   (writes ~/.config/niri/simpbar.kdl; monitors included)\n' "$C_CYAN" "$C_RESET"
 else
-    printf '  %snvim ~/.config/mango/cfg/keybinds.conf%s   (monitors: ~/.config/mango/cfg/monitors.conf)\n' "$C_CYAN" "$C_RESET"
+    printf '  %ssimpbar-config%s   (or edit ~/.config/mango/cfg/keybinds.conf; monitors: ~/.config/mango/cfg/monitors.conf)\n' "$C_CYAN" "$C_RESET"
 fi
 printf '\n%sEnjoy your new home & workflow! :)%s\n' "$C_GREEN$C_BOLD" "$C_RESET"
 printf '\n%sDon'"'"'t forget to reboot! Please use: systemctl reboot%s\n' "$C_YELLOW" "$C_RESET"

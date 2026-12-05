@@ -1,0 +1,4 @@
+// Featherlite Niri config.
+// Simpbar Config rewrites simpbar.kdl; manual additions can live here or in
+// another file you include yourself.
+include "simpbar.kdl"

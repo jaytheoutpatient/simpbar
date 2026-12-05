@@ -152,6 +152,10 @@ fn buildSystemInstallCmd(buf: []u8, pkg: []const u8) []const u8 {
     return std.fmt.bufPrint(buf, "sudo pacman -S --noconfirm --needed {s}", .{pkg}) catch "";
 }
 
+fn isNiri() bool {
+    return getenv("NIRI_SOCKET") != null;
+}
+
 fn detectAutostartMode() bool {
     const data = readFileAll("/proc/self/cmdline") orelse return false;
     defer gpa.free(data);
@@ -675,9 +679,9 @@ var SETUP_ACTIONS = [_]SetupAction{
         .argv = &[_][:0]const u8{"nwg-look"},
     },
     .{
-        .title = "Tweak Hyprland settings",
+        .title = "Tweak desktop settings",
         .subtitle = "Opens Simpbar Config \u{2014} keybinds, monitors, animations, window rules, " ++
-            "and more. Saves to ~/.config/simpbar/hyprland.json and reloads Hyprland live.",
+            "and more. It writes the active compositor's managed config and applies it live.",
         .icon = "preferences-desktop-display-symbolic",
         .argv = &[_][:0]const u8{"simpbar-config"},
     },
@@ -1142,20 +1146,24 @@ fn buildWelcomePage() *gtk.GtkBox {
     gtk.gtk_label_set_wrap(subtitle, 1);
     gtk.gtk_box_append(box, @ptrCast(subtitle));
 
-    const autostart_box = gtk.gtk_box_new(gtk.ORIENTATION_HORIZONTAL, 8);
-    gtk.gtk_widget_set_halign(@ptrCast(autostart_box), gtk.ALIGN_CENTER);
-    gtk.gtk_widget_set_margin_top(@ptrCast(autostart_box), 12);
+    // This switch edits Hyprland's autostart lines. Niri manages its own
+    // autostart in ~/.config/niri/simpbar.kdl, so hide it there.
+    if (!isNiri()) {
+        const autostart_box = gtk.gtk_box_new(gtk.ORIENTATION_HORIZONTAL, 8);
+        gtk.gtk_widget_set_halign(@ptrCast(autostart_box), gtk.ALIGN_CENTER);
+        gtk.gtk_widget_set_margin_top(@ptrCast(autostart_box), 12);
 
-    const autostart_label = gtk.gtk_label_new("Launch on startup");
-    const autostart_switch = gtk.gtk_switch_new();
-    gtk.gtk_widget_set_valign(@ptrCast(autostart_switch), gtk.ALIGN_CENTER);
-    gtk.gtk_switch_set_active(autostart_switch, @intFromBool(isHyprLineEnabled(SIMPBAR_WELCOME_AUTOSTART_LINE)));
-    _ = gtk.g_signal_connect_data(@ptrCast(autostart_switch), "notify::active", @ptrCast(&onAutostartToggled), null, null, 0);
-    g_autostart_switch = autostart_switch;
+        const autostart_label = gtk.gtk_label_new("Launch on startup");
+        const autostart_switch = gtk.gtk_switch_new();
+        gtk.gtk_widget_set_valign(@ptrCast(autostart_switch), gtk.ALIGN_CENTER);
+        gtk.gtk_switch_set_active(autostart_switch, @intFromBool(isHyprLineEnabled(SIMPBAR_WELCOME_AUTOSTART_LINE)));
+        _ = gtk.g_signal_connect_data(@ptrCast(autostart_switch), "notify::active", @ptrCast(&onAutostartToggled), null, null, 0);
+        g_autostart_switch = autostart_switch;
 
-    gtk.gtk_box_append(autostart_box, @ptrCast(autostart_label));
-    gtk.gtk_box_append(autostart_box, @ptrCast(autostart_switch));
-    gtk.gtk_box_append(box, @ptrCast(autostart_box));
+        gtk.gtk_box_append(autostart_box, @ptrCast(autostart_label));
+        gtk.gtk_box_append(autostart_box, @ptrCast(autostart_switch));
+        gtk.gtk_box_append(box, @ptrCast(autostart_box));
+    }
 
     return box;
 }
@@ -1410,7 +1418,9 @@ fn buildSetupPage() *gtk.GtkBox {
         gtk.adw_action_row_add_suffix(row, @ptrCast(sw));
         gtk.adw_preferences_group_add(autostart_group, @ptrCast(row));
     }
-    gtk.gtk_box_append(box, @ptrCast(autostart_group));
+    if (!isNiri()) {
+        gtk.gtk_box_append(box, @ptrCast(autostart_group));
+    }
 
     return box;
 }
@@ -1435,9 +1445,7 @@ fn buildKeybindingsPage() *gtk.GtkBox {
 
     const config_group = gtk.adw_preferences_group_new();
     gtk.adw_preferences_group_set_title(config_group, "Editing your config");
-    var desc_buf: [128]u8 = undefined;
-    const desc = fmtz.bufPrintZ(&desc_buf, "Change keybindings or monitor setup with:\nnvim {s}", .{HYPRLAND_CONF}) catch "Change keybindings or monitor setup with nvim.";
-    gtk.adw_preferences_group_set_description(config_group, desc);
+    gtk.adw_preferences_group_set_description(config_group, "Change keybindings or monitor setup with:\nsimpbar-config");
     gtk.gtk_box_append(box, @ptrCast(config_group));
 
     return box;

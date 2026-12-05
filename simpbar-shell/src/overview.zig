@@ -75,6 +75,30 @@ const KEY_RIGHT: u32 = 106;
 const KEY_DOWN: u32 = 108;
 
 extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
+extern "c" fn fork() c_int;
+extern "c" fn waitpid(pid: c_int, status: *c_int, options: c_int) c_int;
+
+/// Niri ships a native overview (workspace zoom + window thumbnails). Use it
+/// instead of painting our own overlay there; it already handles Niri's
+/// scrolling layout and native window activation.
+fn niriAction(action: []const u8) bool {
+    const pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        var cmd_buf: [64]u8 = undefined;
+        const n = @min(action.len, cmd_buf.len - 1);
+        @memcpy(cmd_buf[0..n], action[0..n]);
+        cmd_buf[n] = 0;
+        const argv = [_:null]?[*:0]const u8{
+            "/usr/bin/env", "niri", "msg", "action", cmd_buf[0..n :0].ptr, null,
+        };
+        _ = std.c.execve("/usr/bin/env", @ptrCast(&argv), std.c.environ);
+        std.c._exit(127);
+    }
+    var status: c_int = undefined;
+    _ = waitpid(pid, &status, 0);
+    return true;
+}
 
 const libc_clock = struct {
     extern "c" fn clock_gettime(clockid: c_int, tp: *posix.timespec) c_int;
@@ -567,6 +591,7 @@ pub const Overview = struct {
 
     /// Toggle entry point (IPC "overview toggle", Alt+W).
     pub fn toggle(self: *Overview) bool {
+        if (getenv("NIRI_SOCKET") != null) return niriAction("toggle-overview");
         if (self.anim == .closing) return self.resumeOpening();
         if (self.anim == .closed) return self.open();
         self.close();
@@ -576,6 +601,7 @@ pub const Overview = struct {
     /// Open (no-op if already opening/open). Returns false when the compositor
     /// IPC side failed — the caller reports that to the CLI.
     pub fn open(self: *Overview) bool {
+        if (getenv("NIRI_SOCKET") != null) return niriAction("open-overview");
         if (self.anim == .closing) return self.resumeOpening();
         if (self.anim != .closed) return true;
         if (self.outputs.count == 0) {
@@ -608,6 +634,10 @@ pub const Overview = struct {
 
     /// Begin the close animation (idempotent).
     pub fn close(self: *Overview) void {
+        if (getenv("NIRI_SOCKET") != null) {
+            _ = niriAction("close-overview");
+            return;
+        }
         switch (self.anim) {
             .closed => {},
             .capturing => {
