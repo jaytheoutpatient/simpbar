@@ -141,8 +141,8 @@ CONFIG[play_invaders]="off"
 # its portal and the terminal — the first-boot terminal then offers a shell
 # chooser (Simpbar, Event Horizon, Noctalia, or Dank Material Shell).
 # "none" keeps base-only behavior (no trigger files written at all).
-# A full desktop environment (GNOME/KDE) is mutually exclusive with this:
-# DEs use gdm/plasmalogin, WMs use ly.
+# A full desktop environment (GNOME/KDE/COSMIC) is mutually exclusive with this:
+# DEs use gdm/plasmalogin/cosmic-greeter, WMs use ly.
 CONFIG[desktop_env]="none"
 CONFIG[display_manager]="ly"
 CONFIG[firstboot_wm]="none"
@@ -2139,10 +2139,10 @@ select_arcade() {
 }
 
 # ────────────────────────────────────────────────────────────────────────────────
-# DESKTOP ENVIRONMENTS (GNOME/KDE + their own login manager)
+# DESKTOP ENVIRONMENTS (GNOME/KDE/COSMIC + their own login manager)
 # ────────────────────────────────────────────────────────────────────────────────
 # A full DE is mutually exclusive with the first-boot WM path below: DEs
-# install gdm/plasmalogin, while the WM path uses ly + install.sh.
+# install gdm/plasmalogin/cosmic-greeter, while the WM path uses ly + install.sh.
 
 select_desktop_environment() {
     show_header
@@ -2154,13 +2154,14 @@ select_desktop_environment() {
     echo ""
 
     local options=(
-        "none  │ No desktop environment (use a window manager)"
-        "gnome │ GNOME + GDM"
-        "kde   │ KDE Plasma + plasmalogin"
+        "none   │ No desktop environment (use a window manager)"
+        "gnome  │ GNOME + GDM"
+        "kde    │ KDE Plasma + plasmalogin"
+        "cosmic │ COSMIC + cosmic-greeter"
     )
 
     local selection="" status=0
-    selection=$(printf '%s\n' "${options[@]}" | gum choose --height 5 \
+    selection=$(printf '%s\n' "${options[@]}" | gum choose --height 6 \
         --header "Desktop environment:") || status=$?
     if [[ $status -ne 0 ]]; then
         show_info "Desktop environment unchanged"
@@ -2180,6 +2181,12 @@ select_desktop_environment() {
             CONFIG[display_manager]="plasmalogin"
             CONFIG[firstboot_wm]="none"
             show_success "Desktop: KDE Plasma"
+            ;;
+        "cosmic"*)
+            CONFIG[desktop_env]="cosmic"
+            CONFIG[display_manager]="cosmic-greeter"
+            CONFIG[firstboot_wm]="none"
+            show_success "Desktop: COSMIC"
             ;;
         *)
             CONFIG[desktop_env]="none"
@@ -2283,9 +2290,10 @@ select_firstboot_wm() {
 # One-line summary labels for the menu and the install summary.
 desktop_env_label() {
     case "${CONFIG[desktop_env]}" in
-        gnome) echo "GNOME + GDM" ;;
-        kde)   echo "KDE Plasma + plasmalogin" ;;
-        *)     echo "none" ;;
+        gnome)  echo "GNOME + GDM" ;;
+        kde)    echo "KDE Plasma + plasmalogin" ;;
+        cosmic) echo "COSMIC + cosmic-greeter" ;;
+        *)      echo "none" ;;
     esac
 }
 
@@ -3086,9 +3094,10 @@ EOF
 }
 
 # Full desktop environments are the alternative to the first-boot WM path:
-# GNOME uses GDM, KDE Plasma uses plasmalogin, and ly stays exclusive to
-# Hyprland/MangoWM. Only one display manager is enabled at a time; on any
-# failure we fall back to ly so the machine still has a login screen.
+# GNOME uses GDM, KDE Plasma uses plasmalogin, COSMIC uses cosmic-greeter,
+# and ly stays exclusive to Hyprland/MangoWM. Only one display manager is
+# enabled at a time; on any failure we fall back to ly so the machine still
+# has a login screen.
 install_desktop_environment() {
     [[ "${CONFIG[desktop_env]}" != "none" ]] || return 0
 
@@ -3105,6 +3114,15 @@ install_desktop_environment() {
         dm_unit="plasmalogin.service"
         de_pkgs=(plasma-meta plasma-login-manager)
         de_extras=(konsole)
+    elif [[ "${CONFIG[desktop_env]}" == "cosmic" ]]; then
+        de_label="COSMIC"
+        dm_unit="cosmic-greeter.service"
+        # The official group pulls the full COSMIC desktop and app suite:
+        # session, compositor, panel, settings, files, terminal, store,
+        # text editor, media player, image viewer, screenshots, wallpapers,
+        # portals and the cosmic-greeter/greetd login stack.
+        de_pkgs=(cosmic)
+        de_extras=()
     fi
 
     show_info "Installing $de_label..."
@@ -3527,6 +3545,7 @@ perform_installation() {
     if [[ "${CONFIG[desktop_env]}" != "none" ]]; then
         local _de_done="GNOME"
         [[ "${CONFIG[desktop_env]}" == "kde" ]] && _de_done="KDE Plasma"
+        [[ "${CONFIG[desktop_env]}" == "cosmic" ]] && _de_done="COSMIC"
         gum style --foreground 82 --bold --border double --border-foreground 82 \
             --align center --width 60 --margin "1 2" --padding "1 2" \
             "✨ Base System Installed! ✨" \
@@ -3564,7 +3583,7 @@ perform_installation() {
     echo ""
     # Auto-reboot: the base install is complete and the ISO environment is
     # done — unmount, sync, and reboot so first boot lands in the new system
-    # (gdm/plasmalogin desktop login, or ly → first-boot WM staging). The
+    # (gdm/plasmalogin/cosmic-greeter desktop login, or ly → first-boot WM staging). The
     # countdown is cancellable with Ctrl+C.
     echo "Rebooting in 10 seconds (press Ctrl+C to cancel)..."
     for _rb in 10 9 8 7 6 5 4 3 2 1; do
@@ -3864,7 +3883,7 @@ install_base_system() {
     critical+=" libinput xf86-input-void xf86-input-libinput"
 
     # ly is the login manager for the base/window-manager paths only.
-    # GNOME/KDE install gdm/plasmalogin instead.
+    # GNOME/KDE/COSMIC install gdm/plasmalogin/cosmic-greeter instead.
     if [[ "${CONFIG[desktop_env]}" == "none" ]]; then
         critical+=" ly"
     fi
@@ -4066,7 +4085,7 @@ FEATHEROS
     # ly owns tty1 only for the base/window-manager path: the package ships
     # only the template ly@.service, so it is enabled as an instance
     # (ly@tty1) — a plain "ly.service" does not exist and would fail.
-    # With a full DE, gdm/plasmalogin must own tty1 instead; ly is installed
+    # With a full DE, gdm/plasmalogin/cosmic-greeter must own tty1 instead; ly is installed
     # but left disabled. getty@tty1 stands down in both cases.
     if [[ "${CONFIG[desktop_env]}" == "none" ]]; then
         arch-chroot "$MOUNTPOINT" systemctl enable ly@tty1 \
