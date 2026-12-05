@@ -3960,7 +3960,7 @@ install_base_system() {
     add_temp_repo
 
     # ── Critical base (pacstrap aborts if these fail) ─────────────────────────
-    local critical="base base-devel linux linux-headers mkinitcpio-fw linux-atm"
+    local critical="base base-devel linux linux-headers mkinitcpio mkinitcpio-fw linux-atm"
 
     # Microcode (auto-detect)
     if grep -q "GenuineIntel" /proc/cpuinfo 2>/dev/null; then
@@ -4125,6 +4125,24 @@ add_repos() {
     fi
 }
 
+generate_initramfs() {
+    # linux depends on the virtual "initramfs"; pacman can satisfy that with
+    # either mkinitcpio or dracut. The installer normally pins mkinitcpio in
+    # the critical set, but keep a dracut fallback for existing/broken targets
+    # and for images where the provider resolved the other way.
+    if [[ -x "$MOUNTPOINT/usr/bin/mkinitcpio" ]]; then
+        arch-chroot "$MOUNTPOINT" mkinitcpio -P
+        return
+    fi
+    if [[ -x "$MOUNTPOINT/usr/bin/dracut" ]]; then
+        show_warning "mkinitcpio is missing; regenerating initramfs with dracut"
+        arch-chroot "$MOUNTPOINT" dracut --force --regenerate-all
+        return
+    fi
+    echo "ERROR: neither mkinitcpio nor dracut is installed in the target" >&2
+    return 1
+}
+
 configure_system() {
     arch-chroot "$MOUNTPOINT" ln -sf "/usr/share/zoneinfo/${CONFIG[timezone]}" /etc/localtime
     arch-chroot "$MOUNTPOINT" hwclock --systohc
@@ -4236,7 +4254,7 @@ EOF
                 show_warning "sd-btrfs-overlayfs hook missing — snapshot boot entries disabled"
             fi
         fi
-        arch-chroot "$MOUNTPOINT" mkinitcpio -P
+        generate_initramfs
     elif [[ "${CONFIG[filesystem]}" == "btrfs" ]]; then
         # Same overlay hook for the stock (udev-style) HOOKS line.
         if [[ -f "$MOUNTPOINT/usr/lib/initcpio/install/btrfs-overlayfs" ]]; then
@@ -4244,7 +4262,7 @@ EOF
         else
             show_warning "btrfs-overlayfs hook missing — snapshot boot entries disabled"
         fi
-        arch-chroot "$MOUNTPOINT" mkinitcpio -P
+        generate_initramfs
     fi
 }
 
@@ -4387,10 +4405,10 @@ install_bootloader() {
     # Running the target's generator here also covers extra kernels and makes
     # the initramfs match the mkinitcpio.conf changes made by configure_system.
     echo "Generating initramfs for installed kernels..."
-    arch-chroot "$MOUNTPOINT" mkinitcpio -P || {
-        echo "ERROR: mkinitcpio -P failed — no kernel/initramfs in $boot_mnt"
+    if ! generate_initramfs; then
+        echo "ERROR: initramfs generation failed — no kernel/initramfs in $boot_mnt"
         return 1
-    }
+    fi
 
     write_limine_conf || return 1
 
@@ -4674,14 +4692,14 @@ install_graphics() {
     if [[ "$needs_nvidia_config" == "yes" ]]; then
         sed -i 's/^MODULES=(\(.*\))/MODULES=(\1 nvidia nvidia_modeset nvidia_uvm nvidia_drm)/' "$MOUNTPOINT/etc/mkinitcpio.conf"
         sed -i 's/MODULES=( /MODULES=(/' "$MOUNTPOINT/etc/mkinitcpio.conf"
-        if arch-chroot "$MOUNTPOINT" mkinitcpio -P; then
+        if generate_initramfs; then
             # Kernel parameters live in limine.conf now (no /etc/default/grub):
             # stash them where write_limine_conf picks them up, then rewrite it
             # (install_bootloader already ran earlier in the step order).
             echo "nvidia_drm.modeset=1 nvidia_drm.fbdev=1" > "$MOUNTPOINT/etc/limine-cmdline-extra"
             write_limine_conf || show_warning "Could not refresh limine.conf with NVIDIA parameters"
         else
-            show_warning "mkinitcpio failed after NVIDIA setup — check the driver/initramfs after reboot"
+            show_warning "initramfs generation failed after NVIDIA setup — check the driver/initramfs after reboot"
         fi
     fi
 }
