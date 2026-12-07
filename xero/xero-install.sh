@@ -3597,8 +3597,8 @@ configure_default_wallpaper() {
     esac
 
     local wall_dir="$MOUNTPOINT/usr/share/backgrounds/featherlite"
-    local wall="$wall_dir/featherlite-default.png"
-    local wallpaper_url="https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/wallpapers/featherlite-default.png"
+    local wall="$wall_dir/featherlite-default.jpg"
+    local wallpaper_url="https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/wallpapers/featherlite-default.jpg"
     local wall_uri="file://$wall"
     mkdir -p "$wall_dir"
 
@@ -3642,7 +3642,7 @@ EOF
     cat > "$MOUNTPOINT/usr/local/bin/featherlite-wallpaper" << 'WALLPAPERSCRIPT'
 #!/bin/sh
 set -u
-WALL="/usr/share/backgrounds/featherlite/featherlite-default.png"
+WALL="/usr/share/backgrounds/featherlite/featherlite-default.jpg"
 STATE="${XDG_CONFIG_HOME:-$HOME/.config}/featherlite/wallpaper-set"
 [ -f "$WALL" ] || exit 0
 [ -f "$STATE" ] && exit 0
