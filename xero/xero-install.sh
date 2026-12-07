@@ -3590,6 +3590,132 @@ HYPRCONFSTUBEOF
     return 0
 }
 
+configure_default_wallpaper() {
+    case "${CONFIG[desktop_env]}" in
+        gnome|kde|budgie|cinnamon|xfce) ;;
+        *) return 0 ;;
+    esac
+
+    local wall_dir="$MOUNTPOINT/usr/share/backgrounds/featherlite"
+    local wall="$wall_dir/featherlite-default.png"
+    local wallpaper_url="https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/wallpapers/featherlite-default.png"
+    local wall_uri="file://$wall"
+    mkdir -p "$wall_dir"
+
+    show_info "Downloading the Featherlite default wallpaper..."
+    if ! curl -fsSL --retry 2 --max-time 30 -o "$wall" "$wallpaper_url"; then
+        show_warning "Could not download the default wallpaper — leaving the desktop's stock wallpaper"
+        return 0
+    fi
+    chmod 644 "$wall"
+
+    # System dconf defaults cover GNOME, Budgie and Cinnamon immediately,
+    # before the first-login helper has a chance to run.
+    local dconf_profile="$MOUNTPOINT/etc/dconf/profile/user"
+    mkdir -p "$MOUNTPOINT/etc/dconf/profile" "$MOUNTPOINT/etc/dconf/db/local.d"
+    if [[ -f "$dconf_profile" ]]; then
+        grep -qxF 'system-db:local' "$dconf_profile" \
+            || printf 'system-db:local\n' >> "$dconf_profile"
+    else
+        printf 'user-db:user\nsystem-db:local\n' > "$dconf_profile"
+    fi
+    cat > "$MOUNTPOINT/etc/dconf/db/local.d/00-featherlite-wallpaper" << EOF
+[org/gnome/desktop/background]
+picture-uri='$wall_uri'
+picture-uri-dark='$wall_uri'
+picture-options='zoom'
+primary-color='#000000'
+color-shading-type='solid'
+
+[org/cinnamon/desktop/background]
+picture-uri='$wall_uri'
+picture-options='zoom'
+EOF
+    if [[ -x "$MOUNTPOINT/usr/bin/dconf" ]]; then
+        arch-chroot "$MOUNTPOINT" dconf update 2>/dev/null \
+            || show_warning "dconf update failed — wallpaper defaults may not apply until next login"
+    fi
+
+    # One-shot first-login helper. KDE and XFCE have no practical system-wide
+    # wallpaper database, so this applies the image inside their session; it
+    # also reinforces the dconf desktops. The marker preserves later changes.
+    cat > "$MOUNTPOINT/usr/local/bin/featherlite-wallpaper" << 'WALLPAPERSCRIPT'
+#!/bin/sh
+set -u
+WALL="/usr/share/backgrounds/featherlite/featherlite-default.png"
+STATE="${XDG_CONFIG_HOME:-$HOME/.config}/featherlite/wallpaper-set"
+[ -f "$WALL" ] || exit 0
+[ -f "$STATE" ] && exit 0
+handled=0
+case "${XDG_CURRENT_DESKTOP:-}:${DESKTOP_SESSION:-}" in
+    *Cinnamon*|*cinnamon*)
+        if command -v gsettings >/dev/null 2>&1; then
+            gsettings set org.cinnamon.desktop.background picture-uri "file://$WALL" >/dev/null 2>&1 && handled=1
+            gsettings set org.cinnamon.desktop.background picture-options 'zoom' >/dev/null 2>&1 || true
+        fi
+        ;;
+    *GNOME*|*Budgie*|*budgie*)
+        if command -v gsettings >/dev/null 2>&1; then
+            gsettings set org.gnome.desktop.background picture-uri "file://$WALL" >/dev/null 2>&1 && handled=1
+            gsettings set org.gnome.desktop.background picture-uri-dark "file://$WALL" >/dev/null 2>&1 || true
+            gsettings set org.gnome.desktop.background picture-options 'zoom' >/dev/null 2>&1 || true
+        fi
+        ;;
+    *XFCE*|*xfce*)
+        if command -v xfconf-query >/dev/null 2>&1; then
+            props="$(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep '/backdrop/.*/workspace0/last-image$' || true)"
+            for prop in $props; do
+                xfconf-query -c xfce4-desktop -p "$prop" -s "$WALL" >/dev/null 2>&1 && handled=1
+                style="${prop%/last-image}/image-style"
+                xfconf-query -c xfce4-desktop -p "$style" -s 5 >/dev/null 2>&1 || true
+            done
+            if [ "$handled" -eq 0 ]; then
+                for out in $(xrandr --query 2>/dev/null | awk '/ connected/{print $1}'); do
+                    prop="/backdrop/screen0/monitor${out}/workspace0/last-image"
+                    xfconf-query -c xfce4-desktop -p "$prop" -n -t string -s "$WALL" >/dev/null 2>&1 && handled=1
+                    xfconf-query -c xfce4-desktop -p "${prop%/last-image}/image-style" -n -t int -s 5 >/dev/null 2>&1 || true
+                done
+            fi
+        fi
+        ;;
+    *KDE*|*Plasma*|*plasma*)
+        if command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then
+            for _ in 1 2 3 4 5; do
+                if plasma-apply-wallpaperimage "$WALL" >/dev/null 2>&1; then
+                    handled=1
+                    break
+                fi
+                sleep 2
+            done
+        fi
+        ;;
+esac
+if [ "$handled" -eq 1 ]; then
+    mkdir -p "$(dirname "$STATE")" 2>/dev/null || true
+    : > "$STATE"
+fi
+WALLPAPERSCRIPT
+    chmod 755 "$MOUNTPOINT/usr/local/bin/featherlite-wallpaper" \
+        || show_warning "Could not make the wallpaper helper executable"
+
+    mkdir -p "$MOUNTPOINT/etc/xdg/autostart"
+    cat > "$MOUNTPOINT/etc/xdg/autostart/featherlite-wallpaper.desktop" << 'WALLPAPERDESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Featherlite Wallpaper
+Comment=Apply the Featherlite default wallpaper on first login
+Exec=/usr/local/bin/featherlite-wallpaper
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=GNOME;KDE;XFCE;X-Cinnamon;Budgie;
+WALLPAPERDESKTOP
+    chmod 644 "$MOUNTPOINT/etc/xdg/autostart/featherlite-wallpaper.desktop" \
+        || show_warning "Could not install the wallpaper autostart entry"
+
+    show_success "Default wallpaper installed for ${CONFIG[desktop_env]}"
+}
+
 perform_installation() {
     # Build the ordered step list dynamically based on config, so the
     # percent bar's total always matches what will actually run.
@@ -3612,6 +3738,11 @@ perform_installation() {
     step_labels+=("Creating user account");         step_funcs+=("create_user")
     if [[ "${CONFIG[desktop_env]}" != "none" ]]; then
         step_labels+=("Installing desktop environment"); step_funcs+=("install_desktop_environment")
+        case "${CONFIG[desktop_env]}" in
+            gnome|kde|budgie|cinnamon|xfce)
+                step_labels+=("Setting default wallpaper"); step_funcs+=("configure_default_wallpaper")
+                ;;
+        esac
     fi
     # Extra software only gets a step when something was actually picked —
     # otherwise this would flash a no-op line in the progress bar. Registered
