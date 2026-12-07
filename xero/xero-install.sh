@@ -3091,6 +3091,8 @@ EOF
         && uuids+=("blur-my-shell@aunetx")
     [[ -f "$MOUNTPOINT/usr/share/gnome-shell/extensions/ubuntu-dock@ubuntu.com/metadata.json" ]] \
         && uuids+=("ubuntu-dock@ubuntu.com")
+    [[ -f "$MOUNTPOINT/usr/share/gnome-shell/extensions/appindicatorsupport@rgcjonas.gmail.com/metadata.json" ]] \
+        && uuids+=("appindicatorsupport@rgcjonas.gmail.com")
 
     if [[ ${#uuids[@]} -gt 0 ]]; then
         local list="" u
@@ -3158,6 +3160,7 @@ install_desktop_environment() {
         extension-manager gnome-software ptyxis
         gnome-shell-extension-blur-my-shell
         gnome-shell-extension-ubuntu-dock-git
+        gnome-shell-extension-appindicator
     )
     if [[ "${CONFIG[desktop_env]}" == "kde" ]]; then
         de_label="KDE Plasma"
