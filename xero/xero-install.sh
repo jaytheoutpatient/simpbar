@@ -3726,7 +3726,7 @@ configure_login_logo() {
 
     local logo_dir="/usr/share/pixmaps"
     local logo="$MOUNTPOINT$logo_dir/featherlite-emblem.png"
-    local logo_url="https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/assets/featherlite-emblem.png"
+    local logo_url="https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/assets/featherlite-emblem-128.png"
     mkdir -p "$MOUNTPOINT$logo_dir"
 
     show_info "Downloading the Featherlite login logo..."
