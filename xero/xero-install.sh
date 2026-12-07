@@ -3596,11 +3596,13 @@ configure_default_wallpaper() {
         *) return 0 ;;
     esac
 
-    local wall_dir="$MOUNTPOINT/usr/share/backgrounds/featherlite"
-    local wall="$wall_dir/featherlite-default.jpg"
+    local wall_dir="/usr/share/backgrounds/featherlite"
+    local wall="$MOUNTPOINT$wall_dir/featherlite-default.jpg"
     local wallpaper_url="https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/wallpapers/featherlite-default.jpg"
-    local wall_uri="file://$wall"
-    mkdir -p "$wall_dir"
+    # The URI is stored inside the installed system, so it must not include
+    # the live ISO's mountpoint.
+    local wall_uri="file://$wall_dir/featherlite-default.jpg"
+    mkdir -p "$MOUNTPOINT$wall_dir"
 
     show_info "Downloading the Featherlite default wallpaper..."
     if ! curl -fsSL --retry 2 --max-time 30 -o "$wall" "$wallpaper_url"; then
