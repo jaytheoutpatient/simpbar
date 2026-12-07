@@ -3157,7 +3157,7 @@ install_desktop_environment() {
     local dm_unit="gdm.service"
     local -a de_pkgs=(gnome gdm)
     local -a de_extras=(
-        extension-manager gnome-software ptyxis
+        extension-manager gnome-software gnome-tweaks ptyxis
         gnome-shell-extension-blur-my-shell
         gnome-shell-extension-ubuntu-dock-git
         gnome-shell-extension-appindicator
