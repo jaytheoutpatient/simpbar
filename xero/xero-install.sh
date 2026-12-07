@@ -3718,6 +3718,43 @@ WALLPAPERDESKTOP
     show_success "Default wallpaper installed for ${CONFIG[desktop_env]}"
 }
 
+configure_login_logo() {
+    case "${CONFIG[desktop_env]}" in
+        gnome|budgie) ;;
+        *) return 0 ;;
+    esac
+
+    local logo_dir="/usr/share/pixmaps"
+    local logo="$MOUNTPOINT$logo_dir/featherlite-emblem.png"
+    local logo_url="https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/assets/featherlite-emblem.png"
+    mkdir -p "$MOUNTPOINT$logo_dir"
+
+    show_info "Downloading the Featherlite login logo..."
+    if ! curl -fsSL --retry 2 --max-time 30 -o "$logo" "$logo_url"; then
+        show_warning "Could not download the login logo — leaving the stock GDM logo"
+        return 0
+    fi
+    chmod 644 "$logo"
+
+    # Arch ships 30_org.archlinux.gdm.gschema.override, which points GDM at
+    # the Arch logo. A later-sorting override wins when schemas are compiled.
+    local schema_dir="$MOUNTPOINT/usr/share/glib-2.0/schemas"
+    mkdir -p "$schema_dir"
+    cat > "$schema_dir/99-featherlite-gdm.gschema.override" << EOF
+[org.gnome.login-screen]
+logo='$logo_dir/featherlite-emblem.png'
+EOF
+
+    if [[ -x "$MOUNTPOINT/usr/bin/glib-compile-schemas" ]]; then
+        arch-chroot "$MOUNTPOINT" glib-compile-schemas /usr/share/glib-2.0/schemas \
+            || show_warning "glib-compile-schemas failed — GDM may keep the Arch logo"
+    else
+        show_warning "glib-compile-schemas not found — GDM may keep the Arch logo"
+    fi
+
+    show_success "GDM login logo set to the Featherlite emblem"
+}
+
 perform_installation() {
     # Build the ordered step list dynamically based on config, so the
     # percent bar's total always matches what will actually run.
@@ -3743,6 +3780,11 @@ perform_installation() {
         case "${CONFIG[desktop_env]}" in
             gnome|kde|budgie|cinnamon|xfce)
                 step_labels+=("Setting default wallpaper"); step_funcs+=("configure_default_wallpaper")
+                ;;
+        esac
+        case "${CONFIG[desktop_env]}" in
+            gnome|budgie)
+                step_labels+=("Setting login logo"); step_funcs+=("configure_login_logo")
                 ;;
         esac
     fi
