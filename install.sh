@@ -508,9 +508,32 @@ if [ -d /run/archiso ]; then
         # below stays an exact match either way).
         xero_confirm="${xero_confirm//[[:space:]]/}"
         if [ "$xero_confirm" = "y" ] || [ "$xero_confirm" = "Y" ]; then
-            if curl -fsSL https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/xero/xero-install.sh -o /tmp/xero-install.sh; then
-                if bash /tmp/xero-install.sh < /dev/tty; then
-                    rm -f /tmp/xero-install.sh
+            # Prefer the checkout this script lives in when it was invoked as
+            # `bash install.sh` — the same rule Step 4 uses for the theme
+            # source. A `curl ... | bash` run has no script path and still
+            # downloads. This is also what makes testing xero-install.sh
+            # changes possible without pushing them to main first.
+            xero_script=""
+            _xero_self="${BASH_SOURCE[0]:-}"
+            if [ -n "$_xero_self" ] && [ -f "$_xero_self" ]; then
+                _xero_dir="$(cd "$(dirname "$_xero_self")" 2>/dev/null && pwd)" || _xero_dir=""
+                if [ -n "$_xero_dir" ] && [ -f "$_xero_dir/xero/xero-install.sh" ]; then
+                    xero_script="$_xero_dir/xero/xero-install.sh"
+                    ok "Using local base installer at $xero_script"
+                fi
+            fi
+            if [ -z "$xero_script" ]; then
+                if curl -fsSL https://raw.githubusercontent.com/jaytheoutpatient/simpbar/main/xero/xero-install.sh -o /tmp/xero-install.sh; then
+                    xero_script=/tmp/xero-install.sh
+                else
+                    warn "Could not download the base installer — continuing with simpbar setup"
+                fi
+            fi
+            if [ -n "$xero_script" ]; then
+                if bash "$xero_script" < /dev/tty; then
+                    if [ "$xero_script" = /tmp/xero-install.sh ]; then
+                        rm -f "$xero_script"
+                    fi
                     printf '\n  %sBase system installed — reboot into it now.%s\n' "$C_GREEN" "$C_RESET"
                     printf '  Remove the installation media, reboot, log in as the user you just created.\n'
                     printf '  If you chose a first-boot WM, a terminal opens with the desktop setup running.\n'
@@ -522,11 +545,12 @@ if [ -d /run/archiso ]; then
                 else
                     warn "Base installer exited early — continuing with simpbar setup"
                 fi
-                rm -f /tmp/xero-install.sh
+                if [ "$xero_script" = /tmp/xero-install.sh ]; then
+                    rm -f "$xero_script"
+                fi
                 ok "Continuing with simpbar setup"
-            else
-                warn "Could not download the base installer — continuing with simpbar setup"
             fi
+            unset xero_script _xero_self _xero_dir
         else
             ok "Skipping base-system provisioning"
         fi

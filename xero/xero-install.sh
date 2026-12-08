@@ -1136,6 +1136,13 @@ run_step_visual() {
     # before we can show the step's actual output. This is what turns a bare
     # "ERROR at line N" into pacman's real diagnostic ("target not found",
     # mirror timeout, not enough space, signature failure, ...).
+    #
+    # IMPORTANT: calling the function as the left side of `||` disables
+    # `set -e` for everything inside it (a Bash rule, not a bug here). Steps
+    # must therefore explicitly fail on the commands whose failure matters —
+    # see the pacstrap/kernel checks in install_base_system and
+    # install_extra_kernels. Without that, a failed base install sailed
+    # through and only surfaced later as a misleading bootloader error.
     local status=0
     "$func" "$@" > "$logfile" 2>&1 || status=$?
 
@@ -2969,9 +2976,28 @@ show_summary() {
 # ────────────────────────────────────────────────────────────────────────────────
 
 install_extra_kernels() {
+    # A failed extra-kernel transaction used to be swallowed ("...continuing")
+    # and only surfaced later as a bogus Limine/initramfs failure. The user
+    # picked this kernel on purpose, so fail HERE with pacman's own output.
+    # One retry absorbs the usual transient CDN/mirror hiccup without hiding
+    # a real failure.
+    local _ok=0 _attempt
     # shellcheck disable=SC2086
-    arch-chroot "$MOUNTPOINT" pacman -S --needed --noconfirm ${CONFIG[extra_kernel]} \
-        || echo "Some extra kernel packages failed — continuing"
+    for _attempt in 1 2; do
+        if arch-chroot "$MOUNTPOINT" pacman -S --needed --noconfirm ${CONFIG[extra_kernel]}; then
+            _ok=1
+            break
+        fi
+        if (( _attempt < 2 )); then
+            show_warning "Extra kernel install attempt $_attempt failed — retrying in 5s..."
+            sleep 5
+        fi
+    done
+    if (( _ok == 0 )); then
+        echo "ERROR: extra kernel installation failed — see the pacman output above."
+        echo "The target is incomplete; re-run the installer after fixing the cause."
+        return 1
+    fi
     # No grub-mkconfig: limine.conf entries are static paths (written by
     # install_bootloader below) that stay valid across kernel upgrades,
     # and limine-snapper-sync keeps snapshot entries current.
@@ -4138,7 +4164,13 @@ install_base_system() {
     add_temp_repo
 
     # ── Critical base (pacstrap aborts if these fail) ─────────────────────────
-    local critical="base base-devel linux linux-headers mkinitcpio mkinitcpio-fw linux-atm"
+    # mkinitcpio is pinned explicitly: if it were left to satisfy linux's
+    # virtual "initramfs" dependency, pacman could pick dracut instead.
+    # mkinitcpio-fw is NOT here — it lives in the Xerolinux repo and pulls
+    # firmware from Chaotic-AUR, and a transient CDN/keyring problem there
+    # must not abort the whole base install (it is installed separately,
+    # best-effort, below).
+    local critical="base base-devel linux linux-headers mkinitcpio linux-atm"
 
     # Microcode (auto-detect)
     if grep -q "GenuineIntel" /proc/cpuinfo 2>/dev/null; then
@@ -4192,7 +4224,40 @@ install_base_system() {
     # which otherwise made output arrive in large delayed chunks instead of
     # scrolling live in the progress display.
     # shellcheck disable=SC2086
-    stdbuf -oL -eL pacstrap -K "$MOUNTPOINT" --noconfirm $critical
+    local _pac_ok=0 _attempt
+    for _attempt in 1 2; do
+        if stdbuf -oL -eL pacstrap -K "$MOUNTPOINT" --noconfirm $critical; then
+            _pac_ok=1
+            break
+        fi
+        if (( _attempt < 2 )); then
+            show_warning "Base install attempt $_attempt failed — retrying in 5s..."
+            sleep 5
+        fi
+    done
+    if (( _pac_ok == 0 )); then
+        echo "ERROR: pacstrap failed to install the base system."
+        echo "The target is incomplete — fix the error above and re-run the installer."
+        return 1
+    fi
+
+    # pacstrap's exit status alone is not enough: verify the pieces every
+    # later step assumes. A half-built target used to sail through this step
+    # and only surfaced much later as a misleading "Installing Limine
+    # bootloader" failure, so fail here with the real context instead.
+    local _missing="" _req
+    for _req in usr/bin/pacman etc/pacman.conf; do
+        [[ -e "$MOUNTPOINT/$_req" ]] || _missing+=" /$_req"
+    done
+    # linux depends on the virtual "initramfs"; accept either provider.
+    if [[ ! -x "$MOUNTPOINT/usr/bin/mkinitcpio" && ! -x "$MOUNTPOINT/usr/bin/dracut" ]]; then
+        _missing+=" mkinitcpio-or-dracut"
+    fi
+    if [[ -n "$_missing" ]]; then
+        echo "ERROR: base install is incomplete — missing:$_missing"
+        echo "The target is not bootable; re-run the installer after fixing the cause above."
+        return 1
+    fi
 
     # ── Optional packages (failures logged, install continues) ────────────────
     local optional=""
@@ -4221,6 +4286,14 @@ install_base_system() {
     stdbuf -oL -eL pacstrap -K "$MOUNTPOINT" --noconfirm $optional 2>/dev/null || \
         show_warning "Some optional base packages failed — continuing"
 
+    # Xerolinux's firmware meta-package lives in the Xerolinux repo but pulls
+    # its payload from Chaotic-AUR. Keep it in its own transaction: a
+    # transient CDN/keyring outage there must not take gnome-keyring or the
+    # other optional packages down with it. It only silences missing-firmware
+    # warnings at initramfs build time.
+    stdbuf -oL -eL pacstrap -K "$MOUNTPOINT" --noconfirm mkinitcpio-fw 2>/dev/null || \
+        show_warning "mkinitcpio-fw failed — firmware warnings may appear, continuing"
+
     # Btrfs snapshot support — only when btrfs is selected
     if [[ "${CONFIG[filesystem]}" == "btrfs" ]]; then
         show_info "Installing Btrfs snapshot support..."
@@ -4236,7 +4309,20 @@ install_base_system() {
             show_warning "limine-mkinitcpio-hook failed — snapshot boot entries may not work"
     fi
 
-    genfstab -U "$MOUNTPOINT" >> "$MOUNTPOINT/etc/fstab"
+    if ! genfstab -U "$MOUNTPOINT" >> "$MOUNTPOINT/etc/fstab"; then
+        echo "ERROR: genfstab failed — cannot write the target's /etc/fstab."
+        return 1
+    fi
+
+    # The kernel's mkinitcpio pacman hook copies vmlinuz-* into /boot. If
+    # that hook was skipped or failed, the initramfs generator cannot build
+    # an image and Limine would have nothing to boot, so catch it here while
+    # the step still carries the useful context.
+    if ! compgen -G "$MOUNTPOINT/boot/vmlinuz-*" >/dev/null; then
+        echo "ERROR: no kernel image was deployed to $MOUNTPOINT/boot."
+        echo "The kernel's mkinitcpio hook did not run; the target would not boot."
+        return 1
+    fi
 }
 
 add_repos() {
@@ -4303,18 +4389,46 @@ add_repos() {
     fi
 }
 
+# Make sure the target can build an initramfs at all. The installer pins
+# mkinitcpio in the base set, but a partial base install (or a target where
+# pacman resolved the "initramfs" virtual to dracut) can leave neither.
+# Recover by installing mkinitcpio into the target instead of surfacing a
+# cryptic "neither mkinitcpio nor dracut" error at the bootloader step.
+ensure_initramfs_generator() {
+    if [[ -x "$MOUNTPOINT/usr/bin/mkinitcpio" || -x "$MOUNTPOINT/usr/bin/dracut" ]]; then
+        return 0
+    fi
+    if [[ ! -x "$MOUNTPOINT/usr/bin/pacman" ]]; then
+        echo "ERROR: no pacman in the target — the base system install did not complete." >&2
+        return 1
+    fi
+    echo "No initramfs generator in the target — installing mkinitcpio..."
+    # No --needed: if the DB claims mkinitcpio is installed but the binary
+    # is missing (a half-committed package), force the reinstall that repairs it.
+    arch-chroot "$MOUNTPOINT" pacman -S --noconfirm mkinitcpio || {
+        echo "ERROR: could not install mkinitcpio in the target" >&2
+        return 1
+    }
+}
+
 generate_initramfs() {
     # linux depends on the virtual "initramfs"; pacman can satisfy that with
     # either mkinitcpio or dracut. The installer normally pins mkinitcpio in
     # the critical set, but keep a dracut fallback for existing/broken targets
     # and for images where the provider resolved the other way.
+    ensure_initramfs_generator || return 1
     if [[ -x "$MOUNTPOINT/usr/bin/mkinitcpio" ]]; then
-        arch-chroot "$MOUNTPOINT" mkinitcpio -P
+        # Absolute path on purpose: limine-mkinitcpio-hook (btrfs installs)
+        # shadows `mkinitcpio` with a /usr/local/bin wrapper that prompts
+        # "run limine-mkinitcpio now?" on -P. That prompt reads the live
+        # terminal from inside a step whose output is captured, so it would
+        # hang invisibly. The installer writes limine.conf itself.
+        arch-chroot "$MOUNTPOINT" /usr/bin/mkinitcpio -P
         return
     fi
     if [[ -x "$MOUNTPOINT/usr/bin/dracut" ]]; then
         show_warning "mkinitcpio is missing; regenerating initramfs with dracut"
-        arch-chroot "$MOUNTPOINT" dracut --force --regenerate-all
+        arch-chroot "$MOUNTPOINT" /usr/bin/dracut --force --regenerate-all
         return
     fi
     echo "ERROR: neither mkinitcpio nor dracut is installed in the target" >&2
@@ -4419,28 +4533,50 @@ FEATHEROS
 wifi.backend=wpa_supplicant
 EOF
 
+    # The HOOKS edits below need mkinitcpio's config. If a partial base
+    # install left a generator out, install it NOW: installing it later
+    # (inside generate_initramfs) would build the initramfs from the stock
+    # HOOKS and produce an unbootable encrypted/btrfs system.
+    if [[ "${CONFIG[encrypt]}" == "yes" || "${CONFIG[filesystem]}" == "btrfs" ]]; then
+        ensure_initramfs_generator || return 1
+    fi
+
     if [[ "${CONFIG[encrypt]}" == "yes" ]]; then
-        sed -i 's/^HOOKS=.*/HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block sd-encrypt filesystems fsck)/' "$MOUNTPOINT/etc/mkinitcpio.conf"
-        if [[ "${CONFIG[filesystem]}" == "btrfs" ]]; then
-            # Snapshot booting needs the overlay hook (provided by
-            # limine-mkinitcpio-hook): without it a snapshot entry boots
-            # read-only or not at all. Only add the hook when the package
-            # actually installed; a missing hook makes mkinitcpio fail.
-            if [[ -f "$MOUNTPOINT/usr/lib/initcpio/install/sd-btrfs-overlayfs" ]]; then
-                sed -i 's/ filesystems/ filesystems sd-btrfs-overlayfs/' "$MOUNTPOINT/etc/mkinitcpio.conf"
-            else
-                show_warning "sd-btrfs-overlayfs hook missing — snapshot boot entries disabled"
+        if [[ -f "$MOUNTPOINT/etc/mkinitcpio.conf" ]]; then
+            sed -i 's/^HOOKS=.*/HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block sd-encrypt filesystems fsck)/' "$MOUNTPOINT/etc/mkinitcpio.conf"
+            if [[ "${CONFIG[filesystem]}" == "btrfs" ]]; then
+                # Snapshot booting needs the overlay hook (provided by
+                # limine-mkinitcpio-hook): without it a snapshot entry boots
+                # read-only or not at all. Only add the hook when the package
+                # actually installed; a missing hook makes mkinitcpio fail.
+                if [[ -f "$MOUNTPOINT/usr/lib/initcpio/install/sd-btrfs-overlayfs" ]]; then
+                    sed -i 's/ filesystems/ filesystems sd-btrfs-overlayfs/' "$MOUNTPOINT/etc/mkinitcpio.conf"
+                else
+                    show_warning "sd-btrfs-overlayfs hook missing — snapshot boot entries disabled"
+                fi
             fi
-        fi
-        generate_initramfs
-    elif [[ "${CONFIG[filesystem]}" == "btrfs" ]]; then
-        # Same overlay hook for the stock (udev-style) HOOKS line.
-        if [[ -f "$MOUNTPOINT/usr/lib/initcpio/install/btrfs-overlayfs" ]]; then
-            sed -i 's/ filesystems/ filesystems btrfs-overlayfs/' "$MOUNTPOINT/etc/mkinitcpio.conf"
+        elif [[ -x "$MOUNTPOINT/usr/bin/dracut" ]]; then
+            show_warning "dracut is the target's initramfs generator — skipping mkinitcpio HOOKS edits"
         else
-            show_warning "btrfs-overlayfs hook missing — snapshot boot entries disabled"
+            echo "ERROR: /etc/mkinitcpio.conf is missing — cannot configure the encryption hooks." >&2
+            return 1
         fi
-        generate_initramfs
+        generate_initramfs || return 1
+    elif [[ "${CONFIG[filesystem]}" == "btrfs" ]]; then
+        if [[ -f "$MOUNTPOINT/etc/mkinitcpio.conf" ]]; then
+            # Same overlay hook for the stock (udev-style) HOOKS line.
+            if [[ -f "$MOUNTPOINT/usr/lib/initcpio/install/btrfs-overlayfs" ]]; then
+                sed -i 's/ filesystems/ filesystems btrfs-overlayfs/' "$MOUNTPOINT/etc/mkinitcpio.conf"
+            else
+                show_warning "btrfs-overlayfs hook missing — snapshot boot entries disabled"
+            fi
+        elif [[ -x "$MOUNTPOINT/usr/bin/dracut" ]]; then
+            show_warning "dracut is the target's initramfs generator — skipping mkinitcpio HOOKS edits"
+        else
+            echo "ERROR: /etc/mkinitcpio.conf is missing — cannot configure the btrfs boot hooks." >&2
+            return 1
+        fi
+        generate_initramfs || return 1
     fi
 }
 
@@ -4585,6 +4721,8 @@ install_bootloader() {
     echo "Generating initramfs for installed kernels..."
     if ! generate_initramfs; then
         echo "ERROR: initramfs generation failed — no kernel/initramfs in $boot_mnt"
+        echo "The base install did not produce a usable kernel/generator."
+        echo "Do not reboot into this target — re-run the installer after fixing the cause above."
         return 1
     fi
 
